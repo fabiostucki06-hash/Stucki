@@ -31,7 +31,3 @@ create policy ze_memory_update_authenticated on public.ze_memory
   for update to authenticated using (true) with check (true);
 create policy ze_memory_delete_authenticated on public.ze_memory
   for delete to authenticated using (true);
-
--- To-Do list of the Übersicht (Settings.todos): [{id, text, erledigt, createdAt}],
--- synced across the user's devices like the other settings.
-alter table public.user_settings add column if not exists todos jsonb;
