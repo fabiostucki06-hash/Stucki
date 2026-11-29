@@ -1,4 +1,5 @@
-import type { Order, Customer, Position } from '../types';
+import { auftragFrist } from './zahlungsfrist';
+import type { Order, Customer, Position, Rechnung } from '../types';
 
 /** Formats any date as DD.MM.YYYY (de-CH), always zero-padded — de-CH's default toLocaleDateString does not pad. */
 export const formatDateCH = (d: string | Date): string =>
@@ -66,9 +67,13 @@ export const daysSince =(d?: string): number =>
 export const hoursSince = (d?: string): number =>
   d ? Math.floor((Date.now() - new Date(d).getTime()) / 3_600_000) : 0;
 
-export const isOverdue = (o: Order): boolean => {
+/** Waiting for payment, the due date of the linked Rechnung decides (the same
+    one it shows itself); without one, the Auftrag's own term since the status change. */
+export const isOverdue = (o: Order, rechnungen: Rechnung[]): boolean => {
   if (o.status === 'offerte_versendet' && hoursSince(o.statusChangedAt) > 48) return true;
   if (o.status === 'zahlung_versendet') {
+    const frist = auftragFrist(o, rechnungen);
+    if (frist) return (frist.resttage ?? 0) < 0;
     const f = o.zahlungsFrist ? parseInt(o.zahlungsFrist) : 10;
     if (daysSince(o.statusChangedAt) > f) return true;
   }
@@ -84,8 +89,8 @@ export const isOfferteRef = (b: string): boolean => /^offerte\s*#/i.test(b.trim(
 export const echteBeanstandungen = (bs?: string[]): string[] =>
   (bs ?? []).filter((b) => b.trim() !== '' && !isOfferteRef(b));
 
-export const needsAttention = (o: Order): boolean =>
-  o.status !== 'abgeschlossen' && isOverdue(o);
+export const needsAttention = (o: Order, rechnungen: Rechnung[]): boolean =>
+  o.status !== 'abgeschlossen' && isOverdue(o, rechnungen);
 
 export const getActiveStatus = (orders: Order[], cid: string): string | null => {
   const active = orders.filter((o) => o.customerId === cid && o.status !== 'abgeschlossen');

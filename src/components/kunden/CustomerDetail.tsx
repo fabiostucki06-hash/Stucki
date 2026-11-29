@@ -11,7 +11,7 @@ import { isOverdue, formatDateCH } from '../../lib/utils';
 import { showToast } from '../ui/Toast';
 import { useApp } from '../../context/AppContext';
 import { storage } from '../../lib/supabase';
-import type { Customer, Order, ServiceItem, Vehicle, VehicleDocument } from '../../types';
+import type { Customer, Order, Rechnung, ServiceItem, Vehicle, VehicleDocument } from '../../types';
 
 const DOCS_BUCKET = 'vehicle-documents';
 const ACCEPTED_TYPES = ['application/pdf', 'image/png', 'image/jpeg'];
@@ -25,6 +25,7 @@ function formatBytes(bytes: number): string {
 interface CustomerDetailProps {
   customer: Customer;
   orders: Order[];
+  rechnungen: Rechnung[];
   onClose: () => void;
   onEdit: () => void;
   onNewOrder: () => void;
@@ -34,7 +35,7 @@ interface CustomerDetailProps {
   onDelete: () => void;
 }
 
-export default function CustomerDetail({ customer, orders, onClose, onEdit, onNewOrder, onOrderClick, onOfferteAusWartungsplan, onDelete }: CustomerDetailProps) {
+export default function CustomerDetail({ customer, orders, rechnungen, onClose, onEdit, onNewOrder, onOrderClick, onOfferteAusWartungsplan, onDelete }: CustomerDetailProps) {
   const { token, updateCustomer, vehiclesOf, addVehicle, docVehicle } = useApp();
   const fahrzeuge = vehiclesOf(customer.id);
   // By id, so the open profile follows every save of the vehicle.
@@ -242,7 +243,7 @@ export default function CustomerDetail({ customer, orders, onClose, onEdit, onNe
         {cos.map((o) => (
           <div key={o.id} className="list-row" tabIndex={0} onClick={() => onOrderClick(o)}>
             <div style={{ flex: 1 }}>
-              {isOverdue(o) && <div style={{ fontSize: 11, color: 'var(--red)', fontWeight: 600, marginBottom: 2 }}>Frist überschritten</div>}
+              {isOverdue(o, rechnungen) && <div style={{ fontSize: 11, color: 'var(--red)', fontWeight: 600, marginBottom: 2 }}>Frist überschritten</div>}
               <div className="sf-subhead" style={{ fontWeight: 600 }}>Auftrag #{o.orderNumber}</div>
               <div className="sf-footnote" style={{ color: 'var(--label3)' }}>
                 {formatDateCH(o.createdAt)}{fahrzeuge.length > 1 && docVehicle(o) ? ` · ${fahrzeugTitel(docVehicle(o)!)}` : ''}

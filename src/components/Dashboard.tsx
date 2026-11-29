@@ -1,17 +1,19 @@
 import Badge from './ui/Badge';
 import { SFChevron } from './Icons';
 import { daysSince, hoursSince, isOverdue, needsAttention } from '../lib/utils';
-import type { Customer, Order } from '../types';
+import { auftragFrist, fristText } from '../lib/zahlungsfrist';
+import type { Customer, Order, Rechnung } from '../types';
 
 interface DashboardProps {
   customers: Customer[];
   orders: Order[];
+  rechnungen: Rechnung[];
   onOrderClick: (o: Order) => void;
 }
 
-export default function Dashboard({ customers, orders, onOrderClick }: DashboardProps) {
+export default function Dashboard({ customers, orders, rechnungen, onOrderClick }: DashboardProps) {
   const activeOrders = orders.filter((o) => o.status !== 'abgeschlossen');
-  const todos = orders.filter(needsAttention);
+  const todos = orders.filter((o) => needsAttention(o, rechnungen));
 
   return (
     <div>
@@ -42,6 +44,7 @@ export default function Dashboard({ customers, orders, onOrderClick }: Dashboard
             <div className="inset-grouped-list">
               {todos.map((o) => {
                 const c = customers.find((x) => x.id === o.customerId);
+                const resttage = auftragFrist(o, rechnungen)?.resttage;
                 return (
                   <div key={o.id} className="list-row" tabIndex={0} onClick={() => onOrderClick(o)}>
                     <div style={{ flex: 1 }}>
@@ -49,7 +52,7 @@ export default function Dashboard({ customers, orders, onOrderClick }: Dashboard
                       <div style={{ fontSize: 13, color: 'var(--red)', fontWeight: 600, marginTop: 1 }}>
                         {o.status === 'offerte_versendet'
                           ? `${hoursSince(o.statusChangedAt)} Std. ohne Antwort`
-                          : `${daysSince(o.statusChangedAt)} Tage offen`}
+                          : resttage !== undefined ? fristText(resttage) : `${daysSince(o.statusChangedAt)} Tage offen`}
                       </div>
                     </div>
                     <Badge status={o.status} small />
@@ -73,7 +76,7 @@ export default function Dashboard({ customers, orders, onOrderClick }: Dashboard
               const c = customers.find((x) => x.id === o.customerId);
               const dv = daysSince(o.statusChangedAt);
               return (
-                <div key={o.id} className="list-row" tabIndex={0} onClick={() => onOrderClick(o)} style={isOverdue(o) ? { boxShadow: 'inset 2px 0 0 var(--red)' } : undefined}>
+                <div key={o.id} className="list-row" tabIndex={0} onClick={() => onOrderClick(o)} style={isOverdue(o, rechnungen) ? { boxShadow: 'inset 2px 0 0 var(--red)' } : undefined}>
                   <div style={{ flex: 1 }}>
                     <div style={{ fontWeight: 600, fontSize: 16 }}>{c?.vorname ?? ''} {c?.nachname ?? ''}</div>
                     <div style={{ fontSize: 13, color: 'var(--label3)', marginTop: 1 }}>#{o.orderNumber} · {dv < 1 ? 'heute' : `${dv}T`}</div>

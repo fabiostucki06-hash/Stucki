@@ -9,7 +9,8 @@ import { exportRechnungPDF } from '../../lib/pdf-rechnung';
 import { computeRechnungTotals, rechnungDocName, schlussReferenz, KLEINTEIL_BETRAG, KLEINTEIL_LABEL } from '../../lib/rechnung-totals';
 import { mitMaterialHinweis } from '../../lib/offerte-docs';
 import { festpreisSummen, positionsArt, positionsText } from '../../lib/sonderpositionen';
-import { berechneFaelligAm, erstelltAm, fristTage, fristText, tageBisFaellig, wirksamVersendetAm } from '../../lib/zahlungsfrist';
+import FristZeilen from './FristZeilen';
+import { berechneFaelligAm, erstelltAm, tageBisFaellig, wirksamVersendetAm } from '../../lib/zahlungsfrist';
 import { formatDateCH, buildDocumentFilename, printWithFilename } from '../../lib/utils';
 import type { Customer, Rechnung, RechnungStatus, RechnungKategorie, Position } from '../../types';
 
@@ -99,7 +100,6 @@ export default function RechnungDetail({ rechnung: gespeichert, customer, onClos
   const kleinteilManuell: boolean | null = rechnung.kleinteilManuell ?? null;
 
   const sc = ST_META[rechnung.status] ?? ST_META.entwurf;
-  const frist = fristTage(rechnung);
   const erstellt = erstelltAm(rechnung);
   const versendet = wirksamVersendetAm(rechnung);
   const faelligAm = berechneFaelligAm(rechnung);
@@ -163,21 +163,7 @@ export default function RechnungDetail({ rechnung: gespeichert, customer, onClos
           <DatumInput id="rd-versendet" className="cf-input rv-datum" value={rechnung.versendetAm} standard={erstellt} onCommit={(v) => speichern({ versendetAm: v })} />
           <span className="rv-wert rv-print">{versendet ? formatDateCH(versendet) : '—'}</span>
         </div>
-        {frist != null && (
-          <>
-            <div className="rv-row">
-              <span className="rv-label">Zahlungsfrist</span>
-              <span className="rv-wert">{frist} Tage netto</span>
-            </div>
-            <div className="rv-row">
-              <span className="rv-label">Fällig am</span>
-              {resttage !== undefined && (
-                <span className={`sp-badge no-print ${isOverdue ? 'sp-badge-red' : resttage === 0 ? 'sp-badge-orange' : 'sp-badge-accent'}`}>{fristText(resttage)}</span>
-              )}
-              <span className="rv-wert">{faelligAm ? formatDateCH(faelligAm) : '—'}</span>
-            </div>
-          </>
-        )}
+        <FristZeilen rechnung={rechnung} />
       </div>
 
       {isAnzahlung ? (

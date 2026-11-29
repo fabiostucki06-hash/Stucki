@@ -10,7 +10,10 @@ import { SC, SO } from '../../constants/statuses';
 import { exportOrderPDF } from '../../lib/pdf-auftrag';
 import { sumPositions } from '../../lib/offerte-docs';
 import { positionsArt, positionsText } from '../../lib/sonderpositionen';
-import type { ArbeitPosition, Customer, MaterialPosition, Order, OrderItem, OrderStatus } from '../../types';
+import FristZeilen from '../rechnungen/FristZeilen';
+import { auftragFrist, rechnungenZuAuftrag, wirksamVersendetAm } from '../../lib/zahlungsfrist';
+import { rechnungDocName } from '../../lib/rechnung-totals';
+import type { ArbeitPosition, Customer, MaterialPosition, Order, OrderItem, OrderStatus, Rechnung } from '../../types';
 
 /** sysColor of the status config → CSS colour. */
 const STATUS_FARBE: Record<string, string> = {
@@ -20,6 +23,8 @@ const STATUS_FARBE: Record<string, string> = {
 
 interface OrderDetailProps {
   order: Order;
+  /** All Rechnungen: the Auftrag shows the Versendedatum of the linked ones. */
+  rechnungen: Rechnung[];
   customer: Customer | undefined;
   onClose: () => void;
   onUpdate: (upd: Order, cp: Partial<Customer> | null) => Promise<void>;
@@ -27,7 +32,7 @@ interface OrderDetailProps {
   defaultEdit?: boolean;
 }
 
-export default function OrderDetail({ order, customer, onClose, onUpdate, onDelete, defaultEdit }: OrderDetailProps) {
+export default function OrderDetail({ order, rechnungen, customer, onClose, onUpdate, onDelete, defaultEdit }: OrderDetailProps) {
   const [edit, setEdit] = useState(defaultEdit ?? false);
   const [saving, setSaving] = useState(false);
   const [status, setStatus] = useState<OrderStatus>(order.status);
@@ -46,7 +51,10 @@ export default function OrderDetail({ order, customer, onClose, onUpdate, onDele
   const [cma, setCma] = useState(customer?.marke ?? '');
   const [editCust, setEditCust] = useState(false);
 
-  const ov = isOverdue({ ...order, status });
+  const verknuepft = rechnungenZuAuftrag(order, rechnungen);
+  // With a due date on a linked Rechnung, the Auftrag's own term isn't used.
+  const eigeneFrist = !auftragFrist(order, rechnungen);
+  const ov = isOverdue({ ...order, status }, rechnungen);
   const posTotal = sumPositions(order.positionen ?? []).total;
   const d = daysSince(order.statusChangedAt); const hh = hoursSince(order.statusChangedAt);
 
@@ -244,7 +252,26 @@ export default function OrderDetail({ order, customer, onClose, onUpdate, onDele
         </>
       )}
 
-      {edit && (status === 'zahlung_versendet' || status === 'zahlung_erhalten') && (
+      {!edit && verknuepft.map((r) => {
+        const versendet = wirksamVersendetAm(r);
+        return (
+          <div key={r.id}>
+            <p className="section-header">{rechnungDocName(r)} #{r.rechnungNumber}</p>
+            <div className="glass-panel rv-card">
+              <div className="rv-row">
+                <span className="rv-label">
+                  Versendedatum
+                  {versendet && versendet !== r.versendetAm && <span className="rv-hinweis no-print">Wie Erstelldatum der Rechnung</span>}
+                </span>
+                <span className="rv-wert">{versendet ? formatDateCH(versendet) : '—'}</span>
+              </div>
+              <FristZeilen rechnung={r} />
+            </div>
+          </div>
+        );
+      })}
+
+      {edit && eigeneFrist && (status === 'zahlung_versendet' || status === 'zahlung_erhalten') && (
         <>
           <p className="section-header">Zahlungsfrist</p>
           <div className="form-section" style={{ marginBottom: 16 }}>
@@ -256,7 +283,7 @@ export default function OrderDetail({ order, customer, onClose, onUpdate, onDele
         </>
       )}
 
-      {!edit && zahlungsFrist && (status === 'zahlung_versendet' || status === 'zahlung_erhalten') && (() => {
+      {!edit && eigeneFrist && zahlungsFrist && (status === 'zahlung_versendet' || status === 'zahlung_erhalten') && (() => {
         const frist = parseInt(zahlungsFrist); const vergangen = daysSince(order.statusChangedAt); const verbl = frist - vergangen; const abg = verbl < 0;
         return (
           <div className={`alert-banner ${abg ? 'alert-danger' : 'alert-warning'}`} style={{ marginBottom: 16 }}>

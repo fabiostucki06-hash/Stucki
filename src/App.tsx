@@ -282,7 +282,7 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loading, rechnungen, offerten]);
 
-  const todos = orders.filter(needsAttention);
+  const todos = orders.filter((o) => needsAttention(o, rechnungen));
 
   // Any open sheet/detail can hold unsaved local edits (Offerte positions, inline
   // status changes, a half-filled new-customer form, …) — force-reloading through
@@ -549,6 +549,8 @@ export default function App() {
     await addRechnung({
       customerId: offerte.customerId,
       vehicleId: offerte.vehicleId,
+      // Links it to the Auftrag created from the same Offerte (rechnungenZuAuftrag).
+      offertId: offerte.id,
       titel: offerte.titel,
       positionen: positions,
       notizen: ohneMaterialHinweis(offerte.notizen),
@@ -670,8 +672,8 @@ export default function App() {
       />
 
       <main className="app-main">
-        {tab === 'dashboard'   && <Dashboard customers={customers} orders={orders} onOrderClick={(o) => { setSelOInEdit(false); setSelO(o); }} />}
-        {tab === 'auftraege'   && <OrderList orders={orders} customers={customers} onOrderClick={(o) => { setSelOInEdit(false); setSelO(o); }} onEditClick={(o) => { setSelOInEdit(true); setSelO(o); }} onNew={() => { setNewOCid(null); setShowNO(true); }} />}
+        {tab === 'dashboard'   && <Dashboard customers={customers} orders={orders} rechnungen={rechnungen} onOrderClick={(o) => { setSelOInEdit(false); setSelO(o); }} />}
+        {tab === 'auftraege'   && <OrderList orders={orders} rechnungen={rechnungen} customers={customers} onOrderClick={(o) => { setSelOInEdit(false); setSelO(o); }} onEditClick={(o) => { setSelOInEdit(true); setSelO(o); }} onNew={() => { setNewOCid(null); setShowNO(true); }} />}
         {tab === 'offerten'    && <OfferteList offerten={offerten} customers={customers} onOfferteClick={setSelOff} onEdit={(off) => setEditOff(off)} onNew={() => setShowNOff(true)} onImportPdf={() => setPdfImport('offerte')} />}
         {tab === 'materialofferten'       && <OfferteList key="material" variant="material" offerten={offerten} customers={customers} onOfferteClick={setSelOff} onEdit={(off) => setEditOff(off)} onNew={() => setShowNOff(true)} />}
         {tab === 'auftragsbestaetigungen' && <OfferteList key="ab" variant="ab" offerten={offerten} customers={customers} onOfferteClick={setSelOff} onEdit={(off) => setEditOff(off)} onNew={() => setShowNOff(true)} />}
@@ -835,7 +837,7 @@ export default function App() {
 
       {selC && !selO && (
         <CustomerDetail
-          customer={selC} orders={orders}
+          customer={selC} orders={orders} rechnungen={rechnungen}
           onClose={() => setSelC(null)}
           onEdit={() => setEditC(selC)}
           onNewOrder={() => { setNewOCid(selC.id); setShowNO(true); setSelC(null); }}
@@ -859,6 +861,7 @@ export default function App() {
       {selO && (
         <OrderDetail
           order={selO}
+          rechnungen={rechnungen}
           customer={docKunde(selO)}
           onClose={() => { setSelO(null); setSelOInEdit(false); }}
           onUpdate={handleUpdateOrder}

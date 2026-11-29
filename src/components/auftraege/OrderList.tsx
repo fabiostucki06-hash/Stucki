@@ -3,18 +3,20 @@ import { SFChevron, SFXmark } from '../Icons';
 import { isOverdue, daysSince, formatDateCH } from '../../lib/utils';
 import { SC, SO } from '../../constants/statuses';
 import { exportOrderPDF } from '../../lib/pdf-auftrag';
-import type { Customer, Order } from '../../types';
+import { rechnungenZuAuftrag, wirksamVersendetAm } from '../../lib/zahlungsfrist';
+import type { Customer, Order, Rechnung } from '../../types';
 import { useApp } from '../../context/AppContext';
 
 interface OrderListProps {
   orders: Order[];
+  rechnungen: Rechnung[];
   customers: Customer[];
   onOrderClick: (o: Order) => void;
   onEditClick: (o: Order) => void;
   onNew: () => void;
 }
 
-export default function OrderList({ orders, customers, onOrderClick, onEditClick, onNew }: OrderListProps) {
+export default function OrderList({ orders, rechnungen, customers, onOrderClick, onEditClick, onNew }: OrderListProps) {
   const { docKunde } = useApp();
   const [search, setSearch] = useState('');
 
@@ -70,13 +72,16 @@ export default function OrderList({ orders, customers, onOrderClick, onEditClick
             <div className="inset-grouped-list" style={{ marginBottom: 4 }}>
               {grp.map((o) => {
                 const c = customers.find((x) => x.id === o.customerId);
-                const ov = isOverdue(o); const dv = daysSince(o.statusChangedAt);
+                const ov = isOverdue(o, rechnungen); const dv = daysSince(o.statusChangedAt);
+                // The date the (newest) linked Rechnung counts as sent, as the Rechnung shows it.
+                const rechnung = rechnungenZuAuftrag(o, rechnungen)[0];
+                const versendet = rechnung && wirksamVersendetAm(rechnung);
                 return (
                   <div key={o.id} className="list-row" tabIndex={0} onClick={() => onOrderClick(o)} style={ov ? { boxShadow: 'inset 2px 0 0 var(--red)' } : undefined}>
                     <div style={{ flex: 1 }}>
                       {ov && <div style={{ fontSize: 11, color: 'var(--red)', fontWeight: 600, marginBottom: 2 }}>Frist überschritten</div>}
                       <div style={{ fontWeight: 600, fontSize: 16 }}>#{o.orderNumber} – {c?.vorname ?? ''} {c?.nachname ?? ''}</div>
-                      <div style={{ fontSize: 13, color: 'var(--label3)', marginTop: 1 }}>{docKunde(o)?.kennzeichen ?? ''} · {dv < 1 ? 'heute' : `${dv}T`}</div>
+                      <div style={{ fontSize: 13, color: 'var(--label3)', marginTop: 1 }}>{docKunde(o)?.kennzeichen ?? ''} · {dv < 1 ? 'heute' : `${dv}T`}{versendet ? ` · Rechnung vom ${formatDateCH(versendet)}` : ''}</div>
                     </div>
                     <button onClick={(e) => { e.stopPropagation(); exportOrderPDF(o, docKunde(o)); }} className="excel-btn" title="PDF herunterladen">PDF</button>
                     <button onClick={(e) => { e.stopPropagation(); onEditClick(o); }} className="excel-btn" title="Bearbeiten">✎</button>

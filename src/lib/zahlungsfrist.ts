@@ -1,4 +1,4 @@
-import type { Rechnung } from '../types';
+import type { Order, Rechnung } from '../types';
 
 /** Payment term (days) used and printed when a Rechnung carries none. */
 export const STANDARD_FRIST = '10';
@@ -69,4 +69,30 @@ export function fristText(tage: number): string {
   const n = Math.abs(tage);
   const t = `${n} ${n === 1 ? 'Tag' : 'Tage'}`;
   return tage > 0 ? `noch ${t}` : `${t} überfällig`;
+}
+
+/* ── Auftrag ──
+   An Auftrag stores no Versendedatum of its own: it shows the one of its
+   Rechnung(en), worked out when read. Setting, changing or clearing the date on
+   the Rechnung therefore always reaches the Auftrag, on every device, and
+   saving an Auftrag can't bring an old date back. */
+
+type AuftragLink = Pick<Order, 'id' | 'offertId'>;
+
+/** The Rechnungen of an Auftrag, newest first, without cancelled ones. Linked by
+    the Auftrag itself, otherwise by the Offerte both were created from. */
+export function rechnungenZuAuftrag(o: AuftragLink, rechnungen: Rechnung[]): Rechnung[] {
+  return rechnungen
+    .filter((r) => r.status !== 'storniert' && (r.auftragId ? r.auftragId === o.id : !!r.offertId && r.offertId === o.offertId))
+    .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+}
+
+/** Payment deadline of an Auftrag according to its Rechnungen: the days left on
+    the unpaid one due first, no `resttage` once all are paid. Undefined when no
+    Rechnung with a due date is linked; then the Auftrag's own term counts. */
+export function auftragFrist(o: AuftragLink, rechnungen: Rechnung[]): { resttage?: number } | undefined {
+  const mitFrist = rechnungenZuAuftrag(o, rechnungen).filter((r) => berechneFaelligAm(r));
+  if (!mitFrist.length) return undefined;
+  const offen = mitFrist.map((r) => tageBisFaellig(r)).filter((t): t is number => t !== undefined);
+  return { resttage: offen.length ? Math.min(...offen) : undefined };
 }
