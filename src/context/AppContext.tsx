@@ -8,6 +8,7 @@ import { alsReineMaterialofferte, mitGetrenntenTotals } from '../lib/ze';
 import { hoechsteRechnungNr, rechnungArt, rechnungDocName } from '../lib/rechnung-totals';
 import { hatFahrzeugDaten, kundeMitFahrzeug, legacyFahrzeug, sortiereFahrzeuge, splitFahrzeug } from '../lib/vehicles';
 import { inspektionWieOel, mitWartungsplan, profilSignatur } from '../lib/wartung';
+import { standardZeilen } from '../lib/wartung-standard';
 import { ohneInspektionIntervall, teileAusOfferte, teilKey } from '../lib/wartung-teile';
 import { auftragVersendetAm, versandGruppe } from '../lib/zahlungsfrist';
 import { zeErsetzen, zeLernen, zeVariante, type ZeQuelle } from '../lib/ze-memory';
@@ -357,11 +358,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
     const v = m.service?.length ? { ...m, service: inspektionWieOel(m.service) } : m;
     await syncOk(() => upsertVehicle(v));
     setVehicles((p) => (p.some((x) => x.id === v.id) ? p.map((x) => (x.id === v.id ? v : x)) : [...p, v]));
-    // The Inspektion's ZE set in the Wartungsplan: offered for the same vehicle configuration.
-    const inspektion: Position[] = (v.service ?? [])
-      .filter((it) => teilKey(it) === 'inspektion' && it.arbeitZe)
-      .map((it) => ({ typ: 'arbeit', beschreibung: it.name, ze: it.arbeitZe!, zeManuell: true, stundenansatz: '', preis: '' }));
-    void zeMerken(inspektion, v, { art: 'wartungsplan' });
   }
 
   async function deleteVehicle(v: Vehicle) {
@@ -579,7 +575,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
       throw e;
     }
     // Material with its ZE entered on the vehicle: offered for the same configuration.
-    if (t) void zeMerken(t.positionen.filter((p) => p.typ === 'material').map((p) => ({ ...p, zeManuell: true })), vehicles.find((x) => x.id === t.vehicleId), { art: 'wartungsplan' });
+    // The fixed standard ZE were not entered for it: never learned.
+    if (t) {
+      const v = vehicles.find((x) => x.id === t.vehicleId);
+      const fest = standardZeilen(v?.service?.find((it) => teilKey(it) === t.key) ?? { id: '', name: t.name, status: 'faellig' }, t.positionen);
+      void zeMerken(t.positionen.filter((p, i) => p.typ === 'material' && !fest[i]).map((p) => ({ ...p, zeManuell: true })), v, { art: 'wartungsplan' });
+    }
   }
 
   async function deleteOfferte(id: string) {

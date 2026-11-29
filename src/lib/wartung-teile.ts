@@ -1,5 +1,7 @@
 import { wartungsPositionen } from './vehicles';
 import { vorlageVon } from './wartung';
+import { INSPEKTION_ZE, istPlatzhalter, mitStandardZe } from './wartung-standard';
+import { arbeitstext } from './ze-task';
 import { materialZuerst, parsePartLink } from './utils';
 import { zeBetrag } from './ze';
 import type { ArbeitPosition, MaterialPosition, Offerte, OfferteWartung, Position, ServiceItem, Vehicle, WartungTeile } from '../types';
@@ -10,7 +12,9 @@ import type { ArbeitPosition, MaterialPosition, Offerte, OfferteWartung, Positio
    into the next such Offerte for the same vehicle. They are never offered on
    another vehicle. Only lines that were actually entered are stored and
    reused: without a stored entry the item gets its plain Arbeit line, never an
-   assumed part or price. Nothing here touches the Wartungsplan itself
+   assumed part or price. The standard work has fixed ZE on every vehicle and
+   at least an unpriced material line (lib/wartung-standard). Nothing here
+   touches the Wartungsplan itself
    (intervals only advance via "Gemacht"). */
 
 type TeilPosition = WartungTeile['positionen'][number];
@@ -27,22 +31,17 @@ export const fzId = (vehicleId: string, key: string) => `fz:${vehicleId}:${key}`
     it is only edited in the Wartungsplan. */
 const OHNE_MATERIAL = 'inspektion';
 
-/** The Inspektion's own ZE as entered in the Wartungsplan (> 0), else 0. */
-export const inspektionZe = (it: ServiceItem): number =>
-  teilKey(it) === OHNE_MATERIAL ? Math.max(0, parseFloat(it.arbeitZe ?? '') || 0) : 0;
-
-/** The Inspektion's ZE on its Arbeit line: the one with the generated text,
-    else the first Arbeit line. Never adds a line, so nothing is counted twice. */
-function mitInspektionZe(zeilen: Position[], text: string, ze: number): Position[] {
-  if (!ze) return zeilen;
-  const idx = zeilen.findIndex((p) => p.typ === 'arbeit' && p.beschreibung.trim() === text.trim());
-  const i = idx >= 0 ? idx : zeilen.findIndex((p) => p.typ === 'arbeit');
-  if (i < 0) return zeilen;
-  return zeilen.map((p, j) => {
-    if (j !== i || p.typ !== 'arbeit') return p;
-    const { zeManuell, zeHint, ...a } = p;
-    return { ...a, ze: String(ze), preis: zeBetrag(ze).toFixed(2) };
-  });
+/** The Inspektion's fixed ZE on its Arbeit line: the generated one, else one
+    that names the Inspektion, else the generated line is added. Other work
+    entered on the item keeps its ZE. */
+function mitInspektionZe(zeilen: Position[], generiert: ArbeitPosition): Position[] {
+  const suche = (passt: (text: string) => boolean) => zeilen.findIndex((p) => p.typ === 'arbeit' && passt(p.beschreibung));
+  const genau = suche((t) => t.trim() === generiert.beschreibung.trim());
+  const i = genau >= 0 ? genau : suche((t) => arbeitstext(t, 'arbeit').teile.includes('inspektion'));
+  const mitZe = ({ zeManuell, zeHint, ...a }: ArbeitPosition): ArbeitPosition =>
+    ({ ...a, ze: String(INSPEKTION_ZE), preis: zeBetrag(INSPEKTION_ZE).toFixed(2) });
+  if (i < 0) return [mitZe(generiert), ...zeilen];
+  return zeilen.map((p, j) => (j === i && p.typ === 'arbeit' ? mitZe(p) : p));
 }
 
 const INTERVALL_ZUSATZ = /\s*\(Intervall [^)]*\)\s*$/;
@@ -65,17 +64,10 @@ export function ohneInspektionIntervall<D extends { positionen?: Position[]; war
 }
 
 /** Stored lines of the Inspektion without ZE on its generated Arbeit line:
-    the Inspektion's ZE live in the Wartungsplan (ServiceItem.arbeitZe), an
-    Offerte does not change them. Lines entered with their own text keep theirs. */
+    the Inspektion's ZE are fixed (lib/wartung-standard), an Offerte does not
+    change them. Lines entered with their own text keep theirs. */
 function ohneInspektionZe(positionen: TeilPosition[]): TeilPosition[] {
   return positionen.map((p) => (p.typ === 'arbeit' && p.autoText && p.ze ? { ...p, ze: '', preis: '0.00' } : p));
-}
-
-/** ZE stored on the Inspektion's generated Arbeit line by an earlier Offerte
-    (before its ZE were set in the Wartungsplan), '' when none. */
-export function gespeicherteInspektionZe(t?: WartungTeile): string {
-  const a = t?.key === OHNE_MATERIAL ? t.positionen.find((p) => p.typ === 'arbeit' && p.autoText && parseFloat(p.ze) > 0) : undefined;
-  return a?.ze ?? '';
 }
 
 /** Stored positions of this vehicle for an item (never those of another vehicle). */
@@ -85,7 +77,8 @@ export function gespeicherteTeile(v: Vehicle, key: string, alle: WartungTeile[])
 }
 
 /** Positions of an Offerte from the Wartungsplan: per item the lines stored
-    for this vehicle, else the generated Arbeit line. Every line carries its
+    for this vehicle, else the generated Arbeit line; the standard work with
+    its fixed ZE (lib/wartung-standard). Every line carries its
     item's key, so what is entered can be stored again. */
 export function wartungsOfferte(
   v: Vehicle, items: ServiceItem[], alle: WartungTeile[],
@@ -113,8 +106,11 @@ export function wartungsOfferte(
     }
     return [{ ...texte[i], wartung: key }];
   };
-  // Inspektion: the ZE set in the Wartungsplan go onto its Arbeit line.
-  const positionen = items.flatMap((it, i) => mitInspektionZe(zeilenFuer(it, i), texte[i].beschreibung, inspektionZe(it)));
+  const zeilen = items.map((it, i) => {
+    const z = zeilenFuer(it, i);
+    return teilKey(it) === OHNE_MATERIAL ? mitInspektionZe(z, { ...texte[i], wartung: OHNE_MATERIAL }) : z;
+  });
+  const positionen = mitStandardZe(items, zeilen, texte.map((t) => t.beschreibung), items.map(teilKey)).flat();
   return {
     positionen: materialZuerst(positionen),
     wartung: { vehicleId: v.id, items: items.map((it, i) => ({ key: teilKey(it), name: it.name, text: texte[i].beschreibung })), vorbelegt },
@@ -160,7 +156,8 @@ export function teileAusOfferte(
     const positionen = it.key === OHNE_MATERIAL
       ? [...(alt?.positionen ?? []).filter((p) => p.typ === 'material'), ...ohneInspektionZe(eigene.filter((p) => p.typ !== 'material'))]
       : eigene;
-    if (!positionen.some(erfasst)) {
+    // The generated, unpriced material lines alone are nothing entered.
+    if (!positionen.some((p) => erfasst(p) && (!!alt || !istPlatzhalter(p)))) {
       if (alt && (alt.offertId === o.id || w.vorbelegt?.includes(it.key))) loeschen.push(id);
       continue;
     }
@@ -190,7 +187,7 @@ export function teileMitMaterial(
 ): WartungTeile | null {
   const key = teilKey(item);
   const andere = (alt?.positionen ?? []).filter((p) => p.typ !== 'material');
-  // Inspektion: its ZE are now kept on the item itself (arbeitZe), not on a stored line.
+  // Inspektion: its ZE are fixed, not kept on a stored line.
   const rest = key === OHNE_MATERIAL ? ohneInspektionZe(andere) : andere;
   const neu: TeilPosition[] = material
     .filter((m) => m.beschreibung.trim())
