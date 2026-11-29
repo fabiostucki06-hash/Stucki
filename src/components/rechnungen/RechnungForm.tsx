@@ -3,6 +3,8 @@ import { FormCard, FormBar, SaveStatus, SummaryRow, VehicleSelect, PositionenEdi
 import { computeRechnungTotals, KLEINTEIL_BETRAG, KLEINTEIL_LABEL, rechnungArt } from '../../lib/rechnung-totals';
 import { useDokNummer } from '../../hooks/useDokNummer';
 import { offerteNr } from '../../lib/offerte-docs';
+import DatumInput from '../ui/DatumInput';
+import { berechneFaelligAm, STANDARD_FRIST } from '../../lib/zahlungsfrist';
 import NummerField, { parseNummer } from '../ui/NummerField';
 import { materialPreis, materialZeSumme, zeBetrag, zeMinuten } from '../../lib/ze';
 import { zeAutomatisch } from '../../lib/ze-memory';
@@ -12,7 +14,7 @@ import { useAutoSave } from '../../hooks/useAutoSave';
 import { useApp } from '../../context/AppContext';
 import { SFChevron } from '../Icons';
 import { fahrzeugText } from '../../lib/vehicles';
-import { echteBeanstandungen, materialZuerst } from '../../lib/utils';
+import { echteBeanstandungen, formatDateCH, materialZuerst } from '../../lib/utils';
 import type { Customer, Order, Offerte, ArbeitPosition, MaterialPosition, Rechnung, RechnungKategorie } from '../../types';
 
 type RechnungData = Omit<Rechnung, 'id' | 'rechnungNumber' | 'status' | 'createdAt'> & { rechnungNumber: number };
@@ -68,14 +70,6 @@ const toArbeitPosition = (p: ArbeitRow): ArbeitPosition => ({
 });
 const newMaterial = (): MaterialRow => ({ typ: 'material', beschreibung: '', menge: '1', stueckpreis: '', preis: '' });
 
-function calcFaelligAm(days: string): string {
-  const n = parseInt(days);
-  if (isNaN(n) || n <= 0) return '';
-  const d = new Date();
-  d.setDate(d.getDate() + n);
-  return d.toISOString().split('T')[0];
-}
-
 export default function RechnungForm({ customers, orders, offerten, onSave, onDone, initial, nummerVorschlag, nummerVergeben }: RechnungFormProps) {
   /* The Rechnung as last stored. The ref feeds the save chain (a quick second save
      must update the Rechnung the first one created), the state the render. */
@@ -104,9 +98,9 @@ export default function RechnungForm({ customers, orders, offerten, onSave, onDo
   const [kategorie,    setKategorie]    = useState<RechnungKategorie | ''>(initial?.kategorie ?? '');
   const [kleinteilManuell, setKleinteilManuell] = useState<boolean | null>(initial?.kleinteilManuell ?? null);
   const [zahlungsFrist, setZahlungsFrist] = useState(initial?.zahlungsFrist ?? '10');
-  const [faelligAm,    setFaelligAm]    = useState(
-    () => initial?.faelligAm ?? calcFaelligAm(initial?.zahlungsFrist ?? '10')
-  );
+  // Entered by hand only; a new Rechnung starts without one.
+  const [versendetAm,  setVersendetAm]  = useState<string | undefined>(initial?.versendetAm);
+  const faelligAm = berechneFaelligAm({ versendetAm, zahlungsFrist, zahlungsbedingung: initial?.zahlungsbedingung });
 
   const [detailsOffen, setDetailsOffen] = useState(false);
 
@@ -191,11 +185,6 @@ export default function RechnungForm({ customers, orders, offerten, onSave, onDo
     setMaterial(materialRows);
   }
 
-  function handleZahlungsFristChange(val: string) {
-    setZahlungsFrist(val);
-    setFaelligAm(calcFaelligAm(val));
-  }
-
   const addA = () => setArbeit((a) => [...a, newArbeit()]);
   const remA = (i: number) => setArbeit((a) => a.filter((_, j) => j !== i));
   const updA = (i: number, k: string, v: string) => setArbeit((a) => {
@@ -263,7 +252,7 @@ export default function RechnungForm({ customers, orders, offerten, onSave, onDo
   const data: RechnungData | null = !speicherbar || hinweis || nr == null ? null : {
     rechnungNumber: nr, customerId: cid, vehicleId: vid || undefined, titel,
     positionen: materialZuerst([...mp, ...ap.map(toArbeitPosition)]), notizen,
-    zahlungsFrist, faelligAm,
+    zahlungsFrist, versendetAm,
     kategorie: kategorie || undefined, kleinteilManuell,
     totalBetrag: rechnungstotal.toFixed(2), totalArbeit: totA.toFixed(2),
     totalMaterial: totM.toFixed(2), totalZE: totZE,
@@ -302,13 +291,12 @@ export default function RechnungForm({ customers, orders, offerten, onSave, onDo
 
   const rundung = rechnungstotal - (totM + totA + kleinteil);
 
-  /* What the collapsed "Details & Zahlungsfrist" row shows */
+  /* What the collapsed "Versand, Frist & Details" row shows */
   const kategorieLabel = KATEGORIE_OPTS.find(([k]) => k === kategorie)?.[1];
-  const faelligText = faelligAm ? faelligAm.split('-').reverse().join('.') : '';
   const detailsText = [
+    versendetAm ? `Versendet ${formatDateCH(versendetAm)}` : '',
+    faelligAm ? `Fällig ${formatDateCH(faelligAm)}` : zahlungsFrist ? `${zahlungsFrist} Tage` : '',
     kategorieLabel,
-    zahlungsFrist ? `${zahlungsFrist} Tage` : '',
-    faelligText,
   ].filter(Boolean).join(' · ');
 
   return (
@@ -391,7 +379,7 @@ export default function RechnungForm({ customers, orders, offerten, onSave, onDo
           onClick={() => setDetailsOffen((o) => !o)}
         >
           <span className="df-more-chevron"><SFChevron size={14} /></span>
-          <span className="df-more-label">Details & Zahlungsfrist</span>
+          <span className="df-more-label">Versand, Frist & Details</span>
           {!detailsOffen && <span className="df-more-value">{detailsText}</span>}
         </button>
 
@@ -409,14 +397,19 @@ export default function RechnungForm({ customers, orders, offerten, onSave, onDo
                 {KATEGORIE_OPTS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
               </select>
             </div>
-            <div className="cf-field">
-              <label className="cf-label">Frist (Tage)</label>
-              <input className="cf-input" type="number" inputMode="numeric" min={1} value={zahlungsFrist} onChange={(e) => handleZahlungsFristChange(e.target.value)} placeholder="30" />
+            <div className="cf-field df-details-versand">
+              <label className="cf-label" htmlFor="rf-versendet">Versendedatum</label>
+              <DatumInput id="rf-versendet" value={versendetAm} onCommit={setVersendetAm} />
             </div>
             <div className="cf-field">
-              <label className="cf-label">Fällig am</label>
-              <input className="cf-input" type="date" value={faelligAm} onChange={(e) => setFaelligAm(e.target.value)} />
+              <label className="cf-label" htmlFor="rf-frist">Frist (Tage)</label>
+              <input id="rf-frist" className="cf-input" type="number" inputMode="numeric" min={1} value={zahlungsFrist} onChange={(e) => setZahlungsFrist(e.target.value)} placeholder={STANDARD_FRIST} />
             </div>
+            <div className="cf-field">
+              <span className="cf-label">Fällig am</span>
+              <div className="df-details-wert">{faelligAm ? formatDateCH(faelligAm) : '—'}</div>
+            </div>
+            {!versendetAm && <p className="df-details-hinweis">Die Frist läuft erst ab dem eingetragenen Versendedatum.</p>}
           </div>
         )}
       </FormCard>

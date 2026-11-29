@@ -368,8 +368,11 @@ export interface Rechnung {
   titel?: string;
   positionen?: Position[];
   notizen?: string;
+  /** Payment term in days, counted from `versendetAm` (see lib/zahlungsfrist). */
   zahlungsFrist?: string;
-  faelligAm?: string;
+  /** Versendedatum (yyyy-mm-dd). Only ever entered by hand, never set
+      automatically; without it there is no due date. */
+  versendetAm?: string;
   totalBetrag?: string;
   totalArbeit?: string;
   totalMaterial?: string;

@@ -4,6 +4,7 @@ import { SwissQRBill } from 'swissqrbill/svg';
 import { computeRechnungTotals, rechnungDocName, schlussReferenz, KLEINTEIL_LABEL } from './rechnung-totals';
 import { ohneZeAnteil } from './ze';
 import { mitMaterialHinweis } from './offerte-docs';
+import { berechneFaelligAm, istDatum, STANDARD_FRIST } from './zahlungsfrist';
 import { formatDateCH, buildDocumentFilename, materialZuerst } from './utils';
 import { getIban } from './settings';
 import { CO_NAME, CO_ADDR, CO_CITY, CO_PHONE, CO_LOC, CO_ZIP, CO_CITY_NAME, STD_SATZ } from './company';
@@ -289,11 +290,16 @@ function drawDoc(doc: jsPDF, rechnung: Rechnung, customer: Customer | undefined)
   fs(8.5);
   const payLines: string[] = rechnung.zahlungsbedingung?.trim()
     ? doc.splitTextToSize(rechnung.zahlungsbedingung.trim(), TR - col2)
-    : [rechnung.zahlungsFrist ? `${rechnung.zahlungsFrist} Tage netto` : '10 Tage netto'];
+    : [`${rechnung.zahlungsFrist?.trim() || STANDARD_FRIST} Tage netto`];
+  // The term runs from the entered Versendedatum, which then dates the Rechnung
+  // too. Without one: the day of the export as before, and no due date.
+  const versendet = istDatum(rechnung.versendetAm) ? rechnung.versendetAm : undefined;
+  const faellig = berechneFaelligAm(rechnung);
   // Date, location and payment terms stay together.
-  if (!fits(10 + 5 + 10 + payLines.length * 4.5 + 5)) newPage();
+  if (!fits(10 + 5 + 10 + payLines.length * 4.5 + (faellig ? 5 : 0) + 5)) newPage();
   y += 10;
-  rgb(100, 100, 100); tL('Datum', TL, y); bold(); rgb(0, 0, 0); tL(todayCH(), col2, y); norm(); y += 5;
+  rgb(100, 100, 100); tL(versendet ? 'Versendedatum' : 'Datum', TL, y); bold(); rgb(0, 0, 0);
+  tL(versendet ? formatDateCH(versendet) : todayCH(), col2, y); norm(); y += 5;
   rgb(100, 100, 100); tL('Ort',   TL, y); bold(); rgb(0, 0, 0); tL(CO_LOC,   col2, y); norm();
 
   // ── PAYMENT ───────────────────────────────────────────────────────────────
@@ -302,6 +308,10 @@ function drawDoc(doc: jsPDF, rechnung: Rechnung, customer: Customer | undefined)
   bold(); rgb(0, 0, 0);
   payLines.forEach((l, i) => { if (i > 0) y += 4.5; tL(l, col2, y); });
   norm();
+  if (faellig) {
+    y += 5;
+    rgb(100, 100, 100); tL('Fällig am', TL, y); bold(); rgb(0, 0, 0); tL(formatDateCH(faellig), col2, y); norm();
+  }
   y += 5;
   rgb(100, 100, 100); tL('Rechnungstellung', TL, y); norm(); rgb(0, 0, 0);
 

@@ -546,8 +546,6 @@ export default function App() {
     // Copy every accepted position individually — no grouping or merging
     const positions = (offerte.positionen ?? []).filter((_, i) => acceptedIndices.includes(i));
     const { totalArbeit, totalMaterial, totalZE } = sumPositions(positions);
-    const faelligDate = new Date();
-    faelligDate.setDate(faelligDate.getDate() + 10);
     await addRechnung({
       customerId: offerte.customerId,
       vehicleId: offerte.vehicleId,
@@ -555,7 +553,6 @@ export default function App() {
       positionen: positions,
       notizen: ohneMaterialHinweis(offerte.notizen),
       zahlungsFrist: '10',
-      faelligAm: faelligDate.toISOString(),
       totalBetrag: (totalArbeit + totalMaterial).toFixed(2),
       totalArbeit: totalArbeit.toFixed(2),
       totalMaterial: totalMaterial.toFixed(2),

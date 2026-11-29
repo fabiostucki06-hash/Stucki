@@ -1,6 +1,7 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import Sheet from '../ui/Sheet';
 import Spinner from '../ui/Spinner';
+import DatumInput from '../ui/DatumInput';
 import { DocActions, DocSummary } from '../ui/DocActions';
 import { SFWarning } from '../Icons';
 import { PartLink, PosWerte } from '../ui/DocForm';
@@ -8,6 +9,7 @@ import { exportRechnungPDF } from '../../lib/pdf-rechnung';
 import { computeRechnungTotals, rechnungDocName, schlussReferenz, KLEINTEIL_BETRAG, KLEINTEIL_LABEL } from '../../lib/rechnung-totals';
 import { mitMaterialHinweis } from '../../lib/offerte-docs';
 import { festpreisSummen, positionsArt, positionsText } from '../../lib/sonderpositionen';
+import { berechneFaelligAm, fristTage, fristText, tageBisFaellig } from '../../lib/zahlungsfrist';
 import { formatDateCH, buildDocumentFilename, printWithFilename } from '../../lib/utils';
 import type { Customer, Rechnung, RechnungStatus, RechnungKategorie, Position } from '../../types';
 
@@ -38,34 +40,72 @@ const KATEGORIE_LABEL: Record<RechnungKategorie, string> = {
   reparatur: 'Reparatur', karosserie: 'Karosserie', inspektion: 'Inspektion', service: 'Service',
 };
 
-function calcFaelligAm(createdAt: string, days: string): string {
-  const n = parseInt(days);
-  if (isNaN(n) || n <= 0) return '';
-  const d = new Date(createdAt);
-  d.setDate(d.getDate() + n);
-  return d.toISOString().split('T')[0];
-}
+/** The fields that can be changed right in the detail view. */
+type Aenderung = Partial<Pick<Rechnung, 'status' | 'versendetAm'>>;
 
-export default function RechnungDetail({ rechnung, customer, onClose, onUpdate, onDelete, onEdit, onCreateSchlussrechnung, schlussrechnungNumber }: RechnungDetailProps) {
-  const [saving, setSaving] = useState(false);
+export default function RechnungDetail({ rechnung: gespeichert, customer, onClose, onUpdate, onDelete, onEdit, onCreateSchlussrechnung, schlussrechnungNumber }: RechnungDetailProps) {
+  /* Status and Versendedatum save right away, each writing the whole Rechnung.
+     Changes are shown at once and written one after another on top of the
+     last stored state, so a status tapped right after picking a date can't
+     put the old date back. */
+  const [offen, setOffen] = useState<Aenderung>({});
+  const offenRef = useRef<Aenderung>({});
+  const gesendet = useRef<Aenderung | null>(null);
+  const wartend = useRef(0);
+  const kette = useRef<Promise<void>>(Promise.resolve());
+  const stand = useRef(gespeichert);
+  useEffect(() => { stand.current = gespeichert; }, [gespeichert]);
+  const rechnung: Rechnung = { ...gespeichert, ...offen };
+  const saving = offen.status !== undefined;
+
+  function speichern(aenderung: Aenderung) {
+    offenRef.current = { ...offenRef.current, ...aenderung };
+    setOffen(offenRef.current);
+    wartend.current++;
+    kette.current = kette.current.then(async () => {
+      const paket = offenRef.current;
+      try {
+        // Already written together with an earlier change.
+        if (paket !== gesendet.current) {
+          const neu = { ...stand.current, ...paket };
+          await onUpdate(neu);
+          stand.current = neu;
+          gesendet.current = paket;
+        }
+      } catch {
+        // Reported by syncOk; the stored values show again below.
+      } finally {
+        if (--wartend.current === 0) {
+          offenRef.current = {};
+          gesendet.current = null;
+          setOffen({});
+        }
+      }
+    });
+  }
+
+  /** Opens the form with what is stored, once pending changes are written. */
+  async function bearbeiten() {
+    await kette.current;
+    onEdit(stand.current);
+  }
+
   const [creatingSchluss, setCreatingSchluss] = useState(false);
-  /* Read-only view: only the status stays tappable. "Bearbeiten" opens the full
+  /* Read-only view: only the status and the Versendedatum can be changed here. "Bearbeiten" opens the full
      edit form (RechnungForm), which edits positions, Auftragsart, Kleinteile and
      Zahlungsziel and saves itself. Everything shown here follows the prop. */
   const positionen: Position[] = rechnung.positionen ?? [];
-  const zahlungsFrist = rechnung.zahlungsFrist ?? '10';
   const kategorie: RechnungKategorie | '' = rechnung.kategorie ?? '';
   const kleinteilManuell: boolean | null = rechnung.kleinteilManuell ?? null;
 
   const sc = ST_META[rechnung.status] ?? ST_META.entwurf;
-  const faelligAm = calcFaelligAm(rechnung.createdAt, zahlungsFrist);
+  const frist = fristTage(rechnung);
+  const faelligAm = berechneFaelligAm(rechnung);
+  const resttage = tageBisFaellig(rechnung);
+  const isOverdue = resttage !== undefined && resttage < 0;
   const isAnzahlung = rechnung.art === 'anzahlung';
   const isSchluss = rechnung.art === 'schluss';
   const docName = rechnungDocName(rechnung);
-
-  const isOverdue = faelligAm
-    && rechnung.status === 'versendet'
-    && new Date(faelligAm) < new Date();
 
   /* ── live totals from local state ── */
   const anzProzent = rechnung.anzahlungProzent;
@@ -80,7 +120,7 @@ export default function RechnungDetail({ rechnung, customer, onClose, onUpdate, 
       onClose={onClose}
       full
       back
-      barRight={<button onClick={() => onEdit(rechnung)} className="bar-btn">Bearbeiten</button>}
+      barRight={<button onClick={bearbeiten} className="bar-btn">Bearbeiten</button>}
     >
       {isOverdue && (
         <div className="alert-banner alert-danger" style={{ marginBottom: 10 }}>
@@ -101,7 +141,7 @@ export default function RechnungDetail({ rechnung, customer, onClose, onUpdate, 
         {(Object.entries(ST_META) as [RechnungStatus, StatusMeta][]).map(([s, meta]) => (
           <button
             key={s}
-            onClick={async () => { setSaving(true); await onUpdate({ ...rechnung, status: s }); setSaving(false); }}
+            onClick={() => speichern({ status: s })}
             disabled={saving}
             className={`pill-btn ${rechnung.status === s ? 'pill-btn-active' : 'pill-btn-inactive'}`}
             style={{ opacity: saving ? 0.5 : 1 }}
@@ -110,6 +150,32 @@ export default function RechnungDetail({ rechnung, customer, onClose, onUpdate, 
           </button>
         ))}
       </DocSummary>
+
+      {/* ── Versand & Zahlungsfrist: the term runs from the entered Versendedatum only ── */}
+      <div className="glass-panel rv-card">
+        <div className="rv-row">
+          <label className="rv-label" htmlFor="rd-versendet">Versendedatum</label>
+          <DatumInput id="rd-versendet" className="cf-input rv-datum" value={rechnung.versendetAm} onCommit={(v) => speichern({ versendetAm: v })} />
+          <span className="rv-wert rv-print">{rechnung.versendetAm ? formatDateCH(rechnung.versendetAm) : '—'}</span>
+        </div>
+        {frist != null && (
+          <>
+            <div className="rv-row">
+              <span className="rv-label">Zahlungsfrist</span>
+              <span className="rv-wert">{frist} Tage netto</span>
+            </div>
+            <div className="rv-row">
+              <span className="rv-label">Fällig am</span>
+              {resttage !== undefined && (
+                <span className={`sp-badge no-print ${isOverdue ? 'sp-badge-red' : resttage === 0 ? 'sp-badge-orange' : 'sp-badge-accent'}`}>{fristText(resttage)}</span>
+              )}
+              {faelligAm
+                ? <span className="rv-wert">{formatDateCH(faelligAm)}</span>
+                : <span className="rv-leer">Versendedatum fehlt</span>}
+            </div>
+          </>
+        )}
+      </div>
 
       {isAnzahlung ? (
         <div className="glass-panel doc-terms">
@@ -132,11 +198,6 @@ export default function RechnungDetail({ rechnung, customer, onClose, onUpdate, 
         <span className="pos-chip" style={{ fontSize: 14, padding: '5px 12px' }}>{kategorie ? KATEGORIE_LABEL[kategorie] : 'Keine Auftragsart'}</span>
       </div>
 
-      <div style={{ padding: '2px 2px 0', marginBottom: 12, display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', fontSize: 13.5, color: 'var(--label2)' }}>
-        <span>Zahlungsziel</span>
-        <span style={{ color: 'var(--label)', fontWeight: 600 }}>{zahlungsFrist || '—'}</span>
-        <span>Tage netto</span>
-      </div>
       </>)}
 
       {/* ── Positionen – read-only; edited in the full form (Bearbeiten) ── */}
