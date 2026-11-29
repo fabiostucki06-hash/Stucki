@@ -9,6 +9,7 @@ import { hoechsteRechnungNr, rechnungArt, rechnungDocName } from '../lib/rechnun
 import { hatFahrzeugDaten, kundeMitFahrzeug, legacyFahrzeug, sortiereFahrzeuge, splitFahrzeug } from '../lib/vehicles';
 import { inspektionWieOel, mitWartungsplan, profilSignatur } from '../lib/wartung';
 import { ohneInspektionIntervall, teileAusOfferte, teilKey } from '../lib/wartung-teile';
+import { auftragVersendetAm, versandGruppe } from '../lib/zahlungsfrist';
 import { zeErsetzen, zeLernen, zeVariante, type ZeQuelle } from '../lib/ze-memory';
 import type { Customer, FahrzeugFelder, Order, Offerte, Rechnung, RechnungArt, MaterialCatalogItem, SyncStatus, Vehicle, WartungSpec, WartungTeile, ZeEintrag, Position } from '../types';
 
@@ -61,7 +62,10 @@ interface AppContextValue {
   updateCustomer: (id: string, data: Partial<Customer>) => Promise<void>;
   deleteCustomer: (id: string) => Promise<void>;
   addOrder: (data: Pick<Order, 'customerId' | 'vehicleId' | 'beanstandungen' | 'notizen' | 'positionen' | 'offertId'>) => Promise<void>;
-  updateOrder: (upd: Order, cp: Partial<Customer> | null) => Promise<void>;
+  /** Saves everything but the Versendedatum (see setAuftragVersand); resolves with the Auftrag as stored. */
+  updateOrder: (upd: Order, cp: Partial<Customer> | null) => Promise<Order>;
+  /** Sets or clears (undefined) the Versendedatum of an Auftrag and its linked Rechnungen. */
+  setAuftragVersand: (id: string, versendetAm: string | undefined) => Promise<void>;
   deleteOrder: (id: string) => Promise<void>;
   addOfferte: (data: Omit<Offerte, 'id' | 'offertNumber' | 'status' | 'createdAt'>, opts?: { offertNumber?: number }) => Promise<Offerte>;
   updateOfferte: (upd: Offerte) => Promise<Offerte>;
@@ -118,6 +122,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [orders, setOrders] = useState<Order[]>([]);
   const [offerten, setOfferten] = useState<Offerte[]>([]);
   const [rechnungen, setRechnungen] = useState<Rechnung[]>([]);
+  // Latest documents for the save chain below, which may hold an old render.
+  const ordersRef = useRef<Order[]>([]);
+  ordersRef.current = orders;
+  const rechnungenRef = useRef<Rechnung[]>([]);
+  rechnungenRef.current = rechnungen;
+  const dokKette = useRef<Promise<unknown>>(Promise.resolve());
   const [loading, setLoading] = useState(true);
   const [syncStatus, setSyncStatus] = useState<SyncStatus>('idle');
   const [sessionExpired, setSessionExpired] = useState(false);
@@ -243,6 +253,43 @@ export function AppProvider({ children }: { children: ReactNode }) {
       writeSeq.current++;
     }
   }
+
+  /* ── Versendedatum: shared by an Auftrag and its Rechnungen (lib/zahlungsfrist) ── */
+  /** Runs saves of Aufträge and Rechnungen one after another: passing a date on
+      rewrites linked documents and must not overlap another save of them. */
+  function nacheinander<T>(fn: () => Promise<T>): Promise<T> {
+    const p = dokKette.current.then(fn);
+    dokKette.current = p.catch(() => {});
+    return p;
+  }
+
+  function aendereOrders(fn: (p: Order[]) => Order[]) {
+    ordersRef.current = fn(ordersRef.current);
+    setOrders(fn);
+  }
+  function aendereRechnungen(fn: (p: Rechnung[]) => Rechnung[]) {
+    rechnungenRef.current = fn(rechnungenRef.current);
+    setRechnungen(fn);
+  }
+
+  /** Writes the Versendedatum to these documents. Each is read again first and
+      only its date changed, so nothing another device just saved is lost.
+      Rechnungen come first: the Auftrag reads its date from them. */
+  async function versandVerteilen(ids: { orders: string[]; rechnungen: string[] }, versendetAm: string | undefined) {
+    const schreiben = async (table: DocTable, liste: string[]) => {
+      if (!liste.length) return;
+      const docs = parseRows(await db.getByIds(table, liste, token!)) as (Order | Rechnung)[];
+      const neu = docs.filter((d) => d.versendetAm !== versendetAm).map((d) => ({ id: d.id, data: { ...d, versendetAm } }));
+      if (neu.length) await db.upsert(table, neu, token!);
+    };
+    await schreiben('rechnungen', ids.rechnungen);
+    aendereRechnungen((p) => p.map((r) => (ids.rechnungen.includes(r.id) ? { ...r, versendetAm } : r)));
+    await schreiben('orders', ids.orders);
+    aendereOrders((p) => p.map((o) => (ids.orders.includes(o.id) ? { ...o, versendetAm } : o)));
+  }
+
+  const setAuftragVersand = (id: string, versendetAm: string | undefined) => nacheinander(() =>
+    syncOk(() => versandVerteilen(versandGruppe({ orderId: id }, ordersRef.current, rechnungenRef.current), versendetAm)));
 
   /* ── Vehicles ── */
   const vehiclesOf = useMemo(() => {
@@ -376,10 +423,20 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const naechsteNummer = (table: DocTable, art: RechnungArt = 'standard') => db.nextNumber(table, art, token!);
 
-  async function updateOrder(upd: Order, cp: Partial<Customer> | null) {
-    await syncOk(() => db.upsert('orders', { id: upd.id, data: upd }, token!));
-    setOrders((p) => p.map((o) => (o.id === upd.id ? upd : o)));
-    if (!cp) return;
+  async function updateOrder(upd: Order, cp: Partial<Customer> | null): Promise<Order> {
+    const saved = await nacheinander(async () => {
+      // `upd` may be from before the last date change: the date in use stays.
+      const aktuell = ordersRef.current.find((o) => o.id === upd.id) ?? upd;
+      const neu: Order = { ...upd, versendetAm: auftragVersendetAm(aktuell, rechnungenRef.current) };
+      await syncOk(() => db.upsert('orders', { id: neu.id, data: neu }, token!));
+      aendereOrders((p) => p.map((o) => (o.id === neu.id ? neu : o)));
+      return neu;
+    });
+    if (cp) await auftragKundeSpeichern(upd, cp);
+    return saved;
+  }
+
+  async function auftragKundeSpeichern(upd: Order, cp: Partial<Customer>) {
     // Vehicle fields edited in the Auftrag belong to the Auftrag's vehicle.
     const { kunde, fahrzeug } = splitFahrzeug(cp);
     if (Object.keys(kunde).length) await updateCustomer(upd.customerId, kunde);
@@ -540,15 +597,34 @@ export function AppProvider({ children }: { children: ReactNode }) {
         saved = await db.createDocument('rechnungen', newR.id, newR, opts?.rechnungNumber == null, token!);
       });
     } catch { return; }
-    setRechnungen((p) => [...p, saved]);
+    aendereRechnungen((p) => [...p, saved]);
+    if (saved.versendetAm) {
+      // The Rechnung is stored, so a failure here (reported by syncOk) must not create it again.
+      await nacheinander(() => syncOk(() =>
+        versandVerteilen(versandGruppe({ rechnungId: saved.id }, ordersRef.current, rechnungenRef.current), saved.versendetAm))).catch(() => {});
+    }
     void zeAusDokument(saved, 'rechnung');
     showToast(`${rechnungDocName(saved)} #${saved.rechnungNumber} gespeichert`, 'success');
     return saved;
   }
 
   async function updateRechnung(upd: Rechnung) {
-    await syncOk(() => db.upsert('rechnungen', { id: upd.id, data: upd }, token!));
-    setRechnungen((p) => p.map((r) => (r.id === upd.id ? upd : r)));
+    await nacheinander(async () => {
+      const vorher = rechnungenRef.current.find((r) => r.id === upd.id);
+      const neuVerknuepft = !!vorher && (vorher.auftragId !== upd.auftragId || vorher.offertId !== upd.offertId
+        || (vorher.status === 'storniert' && upd.status !== 'storniert'));
+      // Changed or cleared date, or a dated Rechnung linked to another Auftrag: passed on.
+      const weitergeben = !!vorher && (vorher.versendetAm !== upd.versendetAm || (neuVerknuepft && !!upd.versendetAm));
+      const ersetzt = (p: Rechnung[]) => p.map((r) => (r.id === upd.id ? upd : r));
+      await syncOk(async () => {
+        await db.upsert('rechnungen', { id: upd.id, data: upd }, token!);
+        if (!weitergeben) return;
+        const g = versandGruppe({ rechnungId: upd.id }, ordersRef.current, ersetzt(rechnungenRef.current));
+        await versandVerteilen({ ...g, rechnungen: g.rechnungen.filter((id) => id !== upd.id) }, upd.versendetAm);
+      });
+      // Only now: after a failure, saving again still sees the change and passes it on.
+      aendereRechnungen(ersetzt);
+    });
     void zeAusDokument(upd, 'rechnung');
   }
 
@@ -575,7 +651,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }
 
   return (
-    <AppContext.Provider value={{ customers, vehicles, vehiclesOf, docVehicle, docKunde, addVehicle, updateVehicle, deleteVehicle, wartungSpecs, saveWartungSpec, wartungTeile, wartungTeileSetzen, zeEintraege, zeBestaetigen, zeVarianteMerken, orders, offerten, rechnungen, naechsteNummer, loading, syncStatus, token, userEmail, authChecked, sessionExpired, updateToken, addCustomer, updateCustomer, deleteCustomer, addOrder, updateOrder, deleteOrder, addOfferte, updateOfferte, deleteOfferte, addRechnung, updateRechnung, deleteRechnung, addMaterial, handleLogin, handleLogout }}>
+    <AppContext.Provider value={{ customers, vehicles, vehiclesOf, docVehicle, docKunde, addVehicle, updateVehicle, deleteVehicle, wartungSpecs, saveWartungSpec, wartungTeile, wartungTeileSetzen, zeEintraege, zeBestaetigen, zeVarianteMerken, orders, offerten, rechnungen, naechsteNummer, loading, syncStatus, token, userEmail, authChecked, sessionExpired, updateToken, addCustomer, updateCustomer, deleteCustomer, addOrder, updateOrder, setAuftragVersand, deleteOrder, addOfferte, updateOfferte, deleteOfferte, addRechnung, updateRechnung, deleteRechnung, addMaterial, handleLogin, handleLogout }}>
       {children}
     </AppContext.Provider>
   );

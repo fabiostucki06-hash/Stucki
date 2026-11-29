@@ -196,11 +196,19 @@ export const db = {
     if (!r.ok) console.error(`[Supabase] get("${table}") HTTP ${r.status}:`, j);
     return j;
   },
+  /** The rows with these ids as they are stored right now. Throws on any error. */
+  async getByIds(table: string, ids: string[], token: string): Promise<unknown[]> {
+    const liste = ids.map((id) => `"${id}"`).join(',');
+    const r = await authedFetch(`${SUPA_URL}/rest/v1/${table}?select=*&id=in.(${encodeURIComponent(liste)})`, {}, token);
+    const j = await r.json().catch(() => null);
+    if (!r.ok || !Array.isArray(j)) throw new Error((j as Record<string, string> | null)?.message || `HTTP ${r.status}`);
+    return j;
+  },
   /** POST + resolution=merge-duplicates = upsert on the primary key.
       return=representation makes PostgREST echo the stored row, so callers can
       sync their state from what the database really persisted instead of from
-      the optimistic payload. Returns null if the body can't be parsed. */
-  async upsert(table: string, obj: Record<string, unknown>, token: string): Promise<unknown> {
+      the optimistic payload. Several rows are stored all or none. Returns null if the body can't be parsed. */
+  async upsert(table: string, obj: Record<string, unknown> | Record<string, unknown>[], token: string): Promise<unknown> {
     const r = await authedFetch(`${SUPA_URL}/rest/v1/${table}`, {
       method: 'POST',
       body: JSON.stringify(obj),

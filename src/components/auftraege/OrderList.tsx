@@ -3,7 +3,7 @@ import { SFChevron, SFXmark } from '../Icons';
 import { isOverdue, daysSince, formatDateCH } from '../../lib/utils';
 import { SC, SO } from '../../constants/statuses';
 import { exportOrderPDF } from '../../lib/pdf-auftrag';
-import { rechnungenZuAuftrag, wirksamVersendetAm } from '../../lib/zahlungsfrist';
+import { auftragFrist, fristText, tageBisFaellig, wirksamVersendetAm } from '../../lib/zahlungsfrist';
 import type { Customer, Order, Rechnung } from '../../types';
 import { useApp } from '../../context/AppContext';
 
@@ -73,17 +73,22 @@ export default function OrderList({ orders, rechnungen, customers, onOrderClick,
               {grp.map((o) => {
                 const c = customers.find((x) => x.id === o.customerId);
                 const ov = isOverdue(o, rechnungen); const dv = daysSince(o.statusChangedAt);
-                // The date the (newest) linked Rechnung counts as sent, as the Rechnung shows it.
-                const rechnung = rechnungenZuAuftrag(o, rechnungen)[0];
-                const versendet = rechnung && wirksamVersendetAm(rechnung);
+                const frist = auftragFrist(o, rechnungen);
+                const versendet = wirksamVersendetAm(frist);
+                const resttage = tageBisFaellig(frist);
                 return (
                   <div key={o.id} className="list-row" tabIndex={0} onClick={() => onOrderClick(o)} style={ov ? { boxShadow: 'inset 2px 0 0 var(--red)' } : undefined}>
                     <div style={{ flex: 1 }}>
-                      {ov && <div style={{ fontSize: 11, color: 'var(--red)', fontWeight: 600, marginBottom: 2 }}>Frist überschritten</div>}
+                      {ov && resttage === undefined && <div style={{ fontSize: 11, color: 'var(--red)', fontWeight: 600, marginBottom: 2 }}>Frist überschritten</div>}
                       <div style={{ fontWeight: 600, fontSize: 16 }}>#{o.orderNumber} – {c?.vorname ?? ''} {c?.nachname ?? ''}</div>
-                      <div style={{ fontSize: 13, color: 'var(--label3)', marginTop: 1 }}>{docKunde(o)?.kennzeichen ?? ''} · {dv < 1 ? 'heute' : `${dv}T`}{versendet ? ` · Rechnung vom ${formatDateCH(versendet)}` : ''}</div>
+                      <div style={{ fontSize: 13, color: 'var(--label3)', marginTop: 1 }}>{docKunde(o)?.kennzeichen ?? ''} · {dv < 1 ? 'heute' : `${dv}T`}{versendet ? ` · ${frist.versendetAm ? 'Versendet' : 'Erstellt'} ${formatDateCH(versendet)}` : ''}</div>
+                      {resttage !== undefined && (
+                        <div style={{ marginTop: 4 }}>
+                          <span className={`sp-badge ${resttage < 0 ? 'sp-badge-red' : resttage === 0 ? 'sp-badge-orange' : 'sp-badge-accent'}`}>{fristText(resttage)}</span>
+                        </div>
+                      )}
                     </div>
-                    <button onClick={(e) => { e.stopPropagation(); exportOrderPDF(o, docKunde(o)); }} className="excel-btn" title="PDF herunterladen">PDF</button>
+                    <button onClick={(e) => { e.stopPropagation(); exportOrderPDF(o, docKunde(o), rechnungen); }} className="excel-btn" title="PDF herunterladen">PDF</button>
                     <button onClick={(e) => { e.stopPropagation(); onEditClick(o); }} className="excel-btn" title="Bearbeiten">✎</button>
                     <span style={{ color: 'var(--label3)', marginLeft: 4 }}><SFChevron /></span>
                   </div>
@@ -108,7 +113,7 @@ export default function OrderList({ orders, rechnungen, customers, onOrderClick,
                     <div style={{ fontWeight: 500, fontSize: 15 }}>#{o.orderNumber} – {c?.vorname ?? ''} {c?.nachname ?? ''}</div>
                     <div style={{ fontSize: 12, color: 'var(--label3)' }}>{formatDateCH(o.createdAt)}</div>
                   </div>
-                  <button onClick={(e) => { e.stopPropagation(); exportOrderPDF(o, docKunde(o)); }} className="excel-btn" title="PDF herunterladen">PDF</button>
+                  <button onClick={(e) => { e.stopPropagation(); exportOrderPDF(o, docKunde(o), rechnungen); }} className="excel-btn" title="PDF herunterladen">PDF</button>
                   <button onClick={(e) => { e.stopPropagation(); onEditClick(o); }} className="excel-btn" title="Bearbeiten">✎</button>
                   <span style={{ color: 'var(--label3)' }}><SFChevron /></span>
                 </div>

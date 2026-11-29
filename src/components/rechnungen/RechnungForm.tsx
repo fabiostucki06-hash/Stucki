@@ -4,7 +4,7 @@ import { computeRechnungTotals, KLEINTEIL_BETRAG, KLEINTEIL_LABEL, rechnungArt, 
 import { useDokNummer } from '../../hooks/useDokNummer';
 import { offerteNr } from '../../lib/offerte-docs';
 import DatumInput from '../ui/DatumInput';
-import { berechneFaelligAm, erstelltAm, STANDARD_FRIST, wirksamVersendetAm } from '../../lib/zahlungsfrist';
+import { berechneFaelligAm, erstelltAm, STANDARD_FRIST, versandFuerNeueRechnung, wirksamVersendetAm } from '../../lib/zahlungsfrist';
 import NummerField, { parseNummer } from '../ui/NummerField';
 import { materialPreis, materialZeSumme, zeBetrag, zeMinuten } from '../../lib/ze';
 import { ohneAltenFehler, zeAutomatisch } from '../../lib/ze-memory';
@@ -65,7 +65,7 @@ export default function RechnungForm({ customers, orders, offerten, onSave, onDo
   const [dupOk, setDupOk] = useState<number | null>(null);
   const [selectedAuftragId, setSelectedAuftragId] = useState(initial?.auftragId ?? '');
   const [selectedOfferteId, setSelectedOfferteId] = useState('');
-  const { vehiclesOf, docVehicle, naechsteNummer, zeEintraege } = useApp();
+  const { vehiclesOf, docVehicle, naechsteNummer, zeEintraege, rechnungen } = useApp();
   const nummerung = useDokNummer(initial?.rechnungNumber, nummerVorschlag, () => naechsteNummer('rechnungen', initial ? rechnungArt(initial) : 'standard'));
   const { nummer, setNummer, vorschlag } = nummerung;
   const [cid,          setCid]          = useState(initial?.customerId ?? '');
@@ -87,6 +87,13 @@ export default function RechnungForm({ customers, orders, offerten, onSave, onDo
   // Stored only when entered by hand; until then the Erstelldatum counts, which
   // for a Rechnung not saved yet is the day the form was opened.
   const [versendetAm,  setVersendetAm]  = useState<string | undefined>(initial?.versendetAm);
+  // Taken over from the chosen Auftrag: replaced with another one, unlike a date entered by hand.
+  const versandVomAuftrag = useRef<string | undefined>(undefined);
+  function versandUebernehmen(auftrag: Order | undefined) {
+    if (versendetAm && versendetAm !== versandVomAuftrag.current) return;
+    versandVomAuftrag.current = versandFuerNeueRechnung(auftrag, rechnungen.filter((r) => r.id !== savedRef.current?.id));
+    setVersendetAm(versandVomAuftrag.current);
+  }
   const [geoeffnet] = useState(() => new Date().toISOString());
   const createdAt = saved?.createdAt ?? geoeffnet;
   const erstellt = erstelltAm({ createdAt });
@@ -123,8 +130,8 @@ export default function RechnungForm({ customers, orders, offerten, onSave, onDo
   function onAuftragSelect(auftragId: string) {
     setSelectedAuftragId(auftragId);
     setSelectedOfferteId('');
-    if (!auftragId) return;
     const auftrag = orders.find((o) => o.id === auftragId);
+    versandUebernehmen(auftrag);
     if (!auftrag) return;
     setCid(auftrag.customerId);
     setVid(docVehicle(auftrag)?.id ?? '');
@@ -157,6 +164,7 @@ export default function RechnungForm({ customers, orders, offerten, onSave, onDo
   function onOfferteSelect(offerteId: string) {
     setSelectedOfferteId(offerteId);
     setSelectedAuftragId('');
+    versandUebernehmen(undefined);
     if (!offerteId) return;
     const off = offerten.find((o) => o.id === offerteId);
     if (!off) return;
@@ -383,7 +391,7 @@ export default function RechnungForm({ customers, orders, offerten, onSave, onDo
             </div>
             <div className="cf-field df-details-versand">
               <label className="cf-label" htmlFor="rf-versendet">Versendedatum</label>
-              <DatumInput id="rf-versendet" value={versendetAm} standard={erstellt} onCommit={setVersendetAm} />
+              <DatumInput id="rf-versendet" value={versendetAm} standard={erstellt} onCommit={(v) => { versandVomAuftrag.current = undefined; setVersendetAm(v); }} />
             </div>
             <div className="cf-field">
               <label className="cf-label" htmlFor="rf-frist">Frist (Tage)</label>

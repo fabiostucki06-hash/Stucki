@@ -1,19 +1,19 @@
-import { berechneFaelligAm, fristTage, fristText, tageBisFaellig } from '../../lib/zahlungsfrist';
+import type { ReactNode } from 'react';
+import { berechneFaelligAm, fristTage, fristText, tageBisFaellig, type FristAngaben } from '../../lib/zahlungsfrist';
 import { formatDateCH } from '../../lib/utils';
-import type { Rechnung } from '../../types';
 
-/** "Zahlungsfrist" and "Fällig am" rows of a Rechnung, as its own view and its
-    Auftrag show them. Nothing without a payment term (Vorkasse). */
-export default function FristZeilen({ rechnung }: { rechnung: Rechnung }) {
+/** "Zahlungsfrist" and "Fällig am" rows of a Rechnung or Auftrag. Nothing without a
+    payment term (Vorkasse), unless `eingabe` (a field for the term) is given. */
+export default function FristZeilen({ rechnung, eingabe }: { rechnung: FristAngaben; eingabe?: ReactNode }) {
   const frist = fristTage(rechnung);
-  if (frist == null) return null;
+  if (frist == null && !eingabe) return null;
   const faelligAm = berechneFaelligAm(rechnung);
   const resttage = tageBisFaellig(rechnung);
   return (
     <>
       <div className="rv-row">
-        <span className="rv-label">Zahlungsfrist</span>
-        <span className="rv-wert">{frist} Tage netto</span>
+        <span className="rv-label">Zahlungsfrist{eingabe ? ' (Tage)' : ''}</span>
+        {eingabe || <span className="rv-wert">{frist} Tage netto</span>}
       </div>
       <div className="rv-row">
         <span className="rv-label">Fällig am</span>

@@ -1,7 +1,7 @@
 import Badge from './ui/Badge';
 import { SFChevron } from './Icons';
 import { daysSince, hoursSince, isOverdue, needsAttention } from '../lib/utils';
-import { auftragFrist, fristText } from '../lib/zahlungsfrist';
+import { auftragFrist, fristText, tageBisFaellig } from '../lib/zahlungsfrist';
 import type { Customer, Order, Rechnung } from '../types';
 
 interface DashboardProps {
@@ -44,7 +44,7 @@ export default function Dashboard({ customers, orders, rechnungen, onOrderClick 
             <div className="inset-grouped-list">
               {todos.map((o) => {
                 const c = customers.find((x) => x.id === o.customerId);
-                const resttage = auftragFrist(o, rechnungen)?.resttage;
+                const resttage = tageBisFaellig(auftragFrist(o, rechnungen));
                 return (
                   <div key={o.id} className="list-row" tabIndex={0} onClick={() => onOrderClick(o)}>
                     <div style={{ flex: 1 }}>

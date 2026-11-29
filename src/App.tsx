@@ -15,6 +15,7 @@ import { offerteNr, nextVersion, sumPositions, roundToRappen, VORKASSE_BEDINGUNG
 import { hardReload } from './lib/reload';
 import { driveNachholenStarten, finishDriveCallback, isDriveCallback } from './lib/drive';
 import { naechsteNr, kleinsteFreieNr } from './lib/nummern';
+import { versandFuerNeueRechnung } from './lib/zahlungsfrist';
 import { computeRechnungTotals, withOffertePositionen, migrateAnzahlungEntwurf, findQuellOfferte, hoechsteRechnungNr, rechnungArt } from './lib/rechnung-totals';
 import { ohneMaterialZe } from './lib/ze';
 
@@ -59,7 +60,7 @@ export default function App() {
     userEmail, sessionExpired, updateToken,
     handleLogin, handleLogout,
     addCustomer, updateCustomer, deleteCustomer,
-    addOrder, updateOrder, deleteOrder,
+    addOrder, updateOrder, setAuftragVersand, deleteOrder,
     addOfferte, updateOfferte, deleteOfferte,
     addRechnung, updateRechnung, deleteRechnung,
     addMaterial, docKunde, docVehicle, wartungTeile, zeEintraege,
@@ -332,8 +333,16 @@ export default function App() {
     setShowNO(false); setNewOCid(null);
   }
   async function handleUpdateOrder(upd: Order, cp: Partial<Customer> | null) {
-    await updateOrder(upd, cp); setSelO(upd); setSelOInEdit(false);
+    const saved = await updateOrder(upd, cp);
+    setSelO((p) => (p?.id === saved.id ? saved : p)); setSelOInEdit(false);
   }
+  async function handleAuftragVersand(id: string, versendetAm: string | undefined) {
+    await setAuftragVersand(id, versendetAm);
+    setSelO((p) => (p?.id === id ? { ...p, versendetAm } : p));
+  }
+  /** Versendedatum a Rechnung created from this Offerte takes over from its Auftrag. */
+  const versandAusAuftrag = (offertId: string) =>
+    versandFuerNeueRechnung(orders.find((o) => o.offertId === offertId), rechnungen);
   async function handleDeleteOrder(id: string) {
     await deleteOrder(id); setSelO(null); setSelOInEdit(false);
   }
@@ -459,6 +468,7 @@ export default function App() {
       customerId: offerte.customerId,
       vehicleId: offerte.vehicleId,
       offertId: offerte.id,
+      versendetAm: versandAusAuftrag(offerte.id),
       art: 'anzahlung',
       anzahlungProzent: ANZAHLUNG_PROZENT,
       titel: `Anzahlungsrechnung – Offerte #${nr}`,
@@ -551,6 +561,7 @@ export default function App() {
       vehicleId: offerte.vehicleId,
       // Links it to the Auftrag created from the same Offerte (rechnungenZuAuftrag).
       offertId: offerte.id,
+      versendetAm: versandAusAuftrag(offerte.id),
       titel: offerte.titel,
       positionen: positions,
       notizen: ohneMaterialHinweis(offerte.notizen),
@@ -865,6 +876,7 @@ export default function App() {
           customer={docKunde(selO)}
           onClose={() => { setSelO(null); setSelOInEdit(false); }}
           onUpdate={handleUpdateOrder}
+          onVersand={handleAuftragVersand}
           onDelete={handleDeleteOrder}
           defaultEdit={selOInEdit}
         />

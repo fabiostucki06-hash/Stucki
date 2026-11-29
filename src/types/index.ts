@@ -179,6 +179,9 @@ export interface Order {
   offertBetrag?: string;
   rechnungsBetrag?: string;
   zahlungsFrist?: string;
+  /** Versendedatum (yyyy-mm-dd), only stored when entered by hand, and kept equal
+      to the linked Rechnungen. Read it with auftragVersendetAm (lib/zahlungsfrist). */
+  versendetAm?: string;
   offertId?: string;
   positionen?: Position[];
   materialStatus?: MaterialStatus;

@@ -1,6 +1,7 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import Sheet from '../ui/Sheet';
 import Spinner from '../ui/Spinner';
+import DatumInput from '../ui/DatumInput';
 import { SFPlus, SFXmark, SFWarning } from '../Icons';
 import { PartLink } from '../ui/DocForm';
 import { DocActions, DocSummary } from '../ui/DocActions';
@@ -11,7 +12,7 @@ import { exportOrderPDF } from '../../lib/pdf-auftrag';
 import { sumPositions } from '../../lib/offerte-docs';
 import { positionsArt, positionsText } from '../../lib/sonderpositionen';
 import FristZeilen from '../rechnungen/FristZeilen';
-import { auftragFrist, rechnungenZuAuftrag, wirksamVersendetAm } from '../../lib/zahlungsfrist';
+import { auftragFrist, berechneFaelligAm, erstelltAm, fristVonRechnung, rechnungenZuAuftrag, STANDARD_FRIST, tageBisFaellig, wirksamVersendetAm } from '../../lib/zahlungsfrist';
 import { rechnungDocName } from '../../lib/rechnung-totals';
 import type { ArbeitPosition, Customer, MaterialPosition, Order, OrderItem, OrderStatus, Rechnung } from '../../types';
 
@@ -23,16 +24,18 @@ const STATUS_FARBE: Record<string, string> = {
 
 interface OrderDetailProps {
   order: Order;
-  /** All Rechnungen: the Auftrag shows the Versendedatum of the linked ones. */
+  /** All Rechnungen: the linked ones share the Versendedatum. */
   rechnungen: Rechnung[];
   customer: Customer | undefined;
   onClose: () => void;
   onUpdate: (upd: Order, cp: Partial<Customer> | null) => Promise<void>;
+  /** Sets or clears the Versendedatum here and on the linked Rechnungen. */
+  onVersand: (id: string, versendetAm: string | undefined) => Promise<void>;
   onDelete: (id: string) => Promise<void>;
   defaultEdit?: boolean;
 }
 
-export default function OrderDetail({ order, rechnungen, customer, onClose, onUpdate, onDelete, defaultEdit }: OrderDetailProps) {
+export default function OrderDetail({ order, rechnungen, customer, onClose, onUpdate, onVersand, onDelete, defaultEdit }: OrderDetailProps) {
   const [edit, setEdit] = useState(defaultEdit ?? false);
   const [saving, setSaving] = useState(false);
   const [status, setStatus] = useState<OrderStatus>(order.status);
@@ -42,7 +45,7 @@ export default function OrderDetail({ order, rechnungen, customer, onClose, onUp
   const [items] = useState<OrderItem[]>(order.offertItems ?? []);
   const offB = order.offertBetrag ?? '';
   const [recB, setRecB] = useState(order.rechnungsBetrag ?? '');
-  const [zahlungsFrist, setZahlungsFrist] = useState(order.zahlungsFrist ?? '10');
+  const [zahlungsFrist, setZahlungsFrist] = useState(order.zahlungsFrist ?? STANDARD_FRIST);
   const [cv, setCv] = useState(customer?.vorname ?? '');
   const [cn, setCn] = useState(customer?.nachname ?? '');
   const [ct, setCt] = useState(customer?.telefon ?? '');
@@ -51,10 +54,15 @@ export default function OrderDetail({ order, rechnungen, customer, onClose, onUp
   const [cma, setCma] = useState(customer?.marke ?? '');
   const [editCust, setEditCust] = useState(false);
 
-  const verknuepft = rechnungenZuAuftrag(order, rechnungen);
-  // With a due date on a linked Rechnung, the Auftrag's own term isn't used.
-  const eigeneFrist = !auftragFrist(order, rechnungen);
-  const ov = isOverdue({ ...order, status }, rechnungen);
+  /* Picked date not stored yet. While viewing it is saved right away, while
+     editing with "Sichern". */
+  const [versandNeu, setVersandNeu] = useState<{ v: string | undefined } | null>(null);
+  const versandLauf = useRef(0);
+  const gespeichert = auftragFrist({ ...order, status, zahlungsFrist }, rechnungen);
+  const frist = versandNeu ? { ...gespeichert, versendetAm: versandNeu.v } : gespeichert;
+  const erstellt = erstelltAm(order);
+  const versendet = wirksamVersendetAm(frist);
+  const ov = status === 'zahlung_versendet' ? (tageBisFaellig(frist) ?? 0) < 0 : isOverdue({ ...order, status }, rechnungen);
   const posTotal = sumPositions(order.positionen ?? []).total;
   const d = daysSince(order.statusChangedAt); const hh = hoursSince(order.statusChangedAt);
 
@@ -71,6 +79,20 @@ export default function OrderDetail({ order, rechnungen, customer, onClose, onUp
     setEdit(false); setEditCust(false);
     // Discarded edits must not ride along on the next status change (saveStatus).
     setBs(initialBs()); setNotizen(order.notizen ?? '');
+    setZahlungsFrist(order.zahlungsFrist ?? STANDARD_FRIST); setVersandNeu(null);
+  }
+
+  async function versandAendern(v: string | undefined) {
+    const lauf = ++versandLauf.current;
+    setVersandNeu({ v });
+    if (edit) return;
+    try {
+      await onVersand(order.id, v);
+    } catch {
+      // Reported by syncOk; the stored date shows again below.
+    } finally {
+      if (lauf === versandLauf.current) setVersandNeu(null);
+    }
   }
 
   async function save() {
@@ -78,7 +100,15 @@ export default function OrderDetail({ order, rechnungen, customer, onClose, onUp
     const upd: Order = { ...order, status, beanstandungen: beanstandungen(), notizen, offertItems: items, offertBetrag: offB, rechnungsBetrag: recB, zahlungsFrist };
     if (status !== order.status) upd.statusChangedAt = new Date().toISOString();
     const cp = editCust ? { vorname: cv, nachname: cn, telefon: ct, kennzeichen: ck, modell: cm, marke: cma } : null;
-    await onUpdate(upd, cp); setSaving(false); setEdit(false); setEditCust(false);
+    try {
+      await onUpdate(upd, cp);
+      if (versandNeu) await onVersand(order.id, versandNeu.v);
+      setVersandNeu(null); setEdit(false); setEditCust(false);
+    } catch {
+      // Reported by syncOk; the form stays open with the input.
+    } finally {
+      setSaving(false);
+    }
   }
 
   async function saveStatus(ns: OrderStatus) {
@@ -252,48 +282,40 @@ export default function OrderDetail({ order, rechnungen, customer, onClose, onUp
         </>
       )}
 
-      {!edit && verknuepft.map((r) => {
-        const versendet = wirksamVersendetAm(r);
-        return (
-          <div key={r.id}>
-            <p className="section-header">{rechnungDocName(r)} #{r.rechnungNumber}</p>
-            <div className="glass-panel rv-card">
-              <div className="rv-row">
-                <span className="rv-label">
-                  Versendedatum
-                  {versendet && versendet !== r.versendetAm && <span className="rv-hinweis no-print">Wie Erstelldatum der Rechnung</span>}
-                </span>
-                <span className="rv-wert">{versendet ? formatDateCH(versendet) : '—'}</span>
-              </div>
-              <FristZeilen rechnung={r} />
+      {/* ── Versand & Zahlungsfrist: counted from the Versendedatum, or the Erstelldatum while none is entered ── */}
+      <p className="section-header">Versand & Zahlungsfrist</p>
+      <div className="glass-panel rv-card">
+        <div className="rv-row">
+          <label className="rv-label" htmlFor="od-versendet">
+            Versendedatum
+            {erstellt && <span className="rv-hinweis no-print">{frist.versendetAm ? `Leer = Erstelldatum (${formatDateCH(erstellt)})` : 'Wie Erstelldatum'}</span>}
+          </label>
+          <DatumInput id="od-versendet" className="cf-input rv-datum" value={frist.versendetAm} standard={erstellt} onCommit={versandAendern} />
+          <span className="rv-wert rv-print">{versendet ? formatDateCH(versendet) : '—'}</span>
+        </div>
+        <FristZeilen
+          rechnung={frist}
+          eingabe={edit && !fristVonRechnung(order, rechnungen) && (
+            <input
+              className="cf-input rv-tage" type="number" inputMode="numeric" min={1} aria-label="Zahlungsfrist in Tagen"
+              value={zahlungsFrist} onChange={(e) => setZahlungsFrist(e.target.value)} placeholder={STANDARD_FRIST}
+            />
+          )}
+        />
+        {rechnungenZuAuftrag(order, rechnungen).map((r) => {
+          const datum = wirksamVersendetAm(r);
+          const faellig = berechneFaelligAm(r);
+          return (
+            <div key={r.id} className="rv-row">
+              <span className="rv-label">
+                {rechnungDocName(r)} #{r.rechnungNumber}
+                {datum && <span className="rv-hinweis">{r.versendetAm ? 'Versendet' : 'Erstellt'} {formatDateCH(datum)}</span>}
+              </span>
+              {faellig && <span className="rv-wert">Fällig {formatDateCH(faellig)}</span>}
             </div>
-          </div>
-        );
-      })}
-
-      {edit && eigeneFrist && (status === 'zahlung_versendet' || status === 'zahlung_erhalten') && (
-        <>
-          <p className="section-header">Zahlungsfrist</p>
-          <div className="form-section" style={{ marginBottom: 16 }}>
-            <div style={{ padding: '11px 16px', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-              <span style={{ fontSize: 16, color: 'var(--label2)' }}>Zahlungsziel (Tage, Standard: 30)</span>
-              <input type="number" value={zahlungsFrist} onChange={(e) => setZahlungsFrist(e.target.value)} placeholder="10" min={1} style={{ background: 'var(--input-bg)', border: '1.5px solid var(--input-border)', outline: 'none', fontSize: 16, color: 'var(--label)', textAlign: 'right', width: 60, borderRadius: 8, padding: '4px 8px' }} />
-            </div>
-          </div>
-        </>
-      )}
-
-      {!edit && eigeneFrist && zahlungsFrist && (status === 'zahlung_versendet' || status === 'zahlung_erhalten') && (() => {
-        const frist = parseInt(zahlungsFrist); const vergangen = daysSince(order.statusChangedAt); const verbl = frist - vergangen; const abg = verbl < 0;
-        return (
-          <div className={`alert-banner ${abg ? 'alert-danger' : 'alert-warning'}`} style={{ marginBottom: 16 }}>
-            <div>
-              <div style={{ fontWeight: 600, fontSize: 13, textTransform: 'uppercase', letterSpacing: '0.04em', marginBottom: 2 }}>Zahlungsfrist</div>
-              <div style={{ fontWeight: 700, fontSize: 17 }}>{abg ? `${Math.abs(verbl)} Tage überfällig!` : `${verbl} Tage verbleibend`}</div>
-            </div>
-          </div>
-        );
-      })()}
+          );
+        })}
+      </div>
 
       {edit ? (
         <>
@@ -307,7 +329,7 @@ export default function OrderDetail({ order, rechnungen, customer, onClose, onUp
       ) : null}
 
       <DocActions
-        documents={[{ key: 'pdf', label: 'Auftrag PDF', onClick: () => exportOrderPDF(order, customer) }]}
+        documents={[{ key: 'pdf', label: 'Auftrag PDF', onClick: () => exportOrderPDF(order, customer, rechnungen) }]}
         manage={[{ key: 'del', label: 'Auftrag löschen', tone: 'destructive', onClick: async () => { if (window.confirm('Auftrag wirklich löschen?')) await onDelete(order.id); } }]}
       />
       <div className="doc-foot" style={{ paddingBottom: 8 }}>Erstellt: {formatDateCH(order.createdAt)} · #{order.orderNumber}</div>

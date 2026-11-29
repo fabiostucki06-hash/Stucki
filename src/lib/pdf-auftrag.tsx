@@ -3,7 +3,8 @@ import { PAGE_TOP, PAGE_BOTTOM, addPageNumbers } from './pdf-paging';
 import { formatDateCH, buildDocumentFilename, echteBeanstandungen } from './utils';
 import { CO_NAME, CO_ADDR, CO_CITY, CO_PHONE, CO_LOC, STD_SATZ } from './company';
 import { pdfSpeichern } from './drive';
-import type { ArbeitPosition, Customer, Order } from '../types';
+import { auftragFrist, berechneFaelligAm, fristTage, wirksamVersendetAm } from './zahlungsfrist';
+import type { ArbeitPosition, Customer, Order, Rechnung } from '../types';
 
 const dateCH = (iso?: string) => iso ? formatDateCH(iso) : '';
 const fN = (v?: string | number) => parseFloat(String(v ?? '0')) || 0;
@@ -29,7 +30,7 @@ const x0 = TL;           // 15  – Arbeiten left
 const x1 = x0 + wArb;   // 165 – ZE left / column divider
 // TR = 195
 
-function drawDoc(doc: jsPDF, order: Order, customer: Customer | undefined) {
+function drawDoc(doc: jsPDF, order: Order, customer: Customer | undefined, rechnungen: Rechnung[]) {
   const vehicle = [customer?.marke, customer?.modell].filter(Boolean).join(' ');
   const owner   = customer ? `${customer.vorname} ${customer.nachname}` : '';
 
@@ -179,7 +180,7 @@ function drawDoc(doc: jsPDF, order: Order, customer: Customer | undefined) {
 
   // ── DATES ─────────────────────────────────────────────────────────────────
   // Dates, location and payment terms stay together.
-  if (!fits(10 + 7 + 5 + 10 + 5)) newPage();
+  if (!fits(10 + 7 + 5 + 10 + 5 + 5 + 5)) newPage();
   y += 10;
   const col2 = TL + VL;
   fs(8.5);
@@ -189,14 +190,19 @@ function drawDoc(doc: jsPDF, order: Order, customer: Customer | undefined) {
 
   // ── PAYMENT ───────────────────────────────────────────────────────────────
   y += 10;
-  rgb(100, 100, 100); tL('Zahlungskonditionen', TL, y); bold(); rgb(0, 0, 0); tL('10 Tage netto', col2, y); norm(); y += 5;
+  // Same dates as in the app, never the day of the export.
+  const frist = auftragFrist(order, rechnungen);
+  const tage = fristTage(frist);
+  rgb(100, 100, 100); tL('Versendedatum',       TL, y); bold(); rgb(0, 0, 0); tL(dateCH(wirksamVersendetAm(frist)), col2, y); norm(); y += 5;
+  rgb(100, 100, 100); tL('Zahlungskonditionen', TL, y); bold(); rgb(0, 0, 0); tL(tage ? `${tage} Tage netto` : '–', col2, y); norm(); y += 5;
+  rgb(100, 100, 100); tL('Zahlbar bis',         TL, y); bold(); rgb(0, 0, 0); tL(dateCH(berechneFaelligAm(frist)) || '–', col2, y); norm(); y += 5;
   rgb(100, 100, 100); tL('Rechnungstellung',    TL, y); norm(); rgb(0, 0, 0);
 }
 
-export async function exportOrderPDF(order: Order, customer: Customer | undefined) {
+export async function exportOrderPDF(order: Order, customer: Customer | undefined, rechnungen: Rechnung[]) {
   try {
     const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
-    drawDoc(doc, order, customer);
+    drawDoc(doc, order, customer, rechnungen);
     addPageNumbers(doc, TR);
     const filename = buildDocumentFilename(customer, 'Auftrag', order.orderNumber ?? '');
     void pdfSpeichern(doc, filename, 'Aufträge', customer);
