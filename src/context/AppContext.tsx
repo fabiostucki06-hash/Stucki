@@ -8,6 +8,7 @@ import { alsReineMaterialofferte, mitGetrenntenTotals } from '../lib/ze';
 import { hoechsteRechnungNr, rechnungArt, rechnungDocName } from '../lib/rechnung-totals';
 import { hatFahrzeugDaten, kundeMitFahrzeug, legacyFahrzeug, sortiereFahrzeuge, splitFahrzeug } from '../lib/vehicles';
 import { inspektionWieOel, mitWartungsplan, profilSignatur } from '../lib/wartung';
+import { mitAktuellemStatus } from '../constants/statuses';
 import { standardZeilen } from '../lib/wartung-standard';
 import { ohneInspektionIntervall, teileAusOfferte, teilKey } from '../lib/wartung-teile';
 import { auftragVersendetAm, versandGruppe } from '../lib/zahlungsfrist';
@@ -203,7 +204,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       if (Array.isArray(zer)) setZeEintraege((parseRows(zer) as unknown as ZeEintrag[]).filter((e) => e?.id?.startsWith('ze|') && e.fz));
       if (Array.isArray(or)) setOrders((parseRows(or) as Order[]).map(mitGetrenntenTotals));
       if (Array.isArray(offr)) {
-        setOfferten((parseRows(offr) as Offerte[]).map((o) => ohneInspektionIntervall(o.art === 'material' ? alsReineMaterialofferte(o) : mitGetrenntenTotals(o))));
+        setOfferten((parseRows(offr) as Offerte[]).map((o) => mitAktuellemStatus(ohneInspektionIntervall(o.art === 'material' ? alsReineMaterialofferte(o) : mitGetrenntenTotals(o)))));
       }
       if (Array.isArray(rechr)) setRechnungen((parseRows(rechr) as Rechnung[]).map(mitGetrenntenTotals));
     };
@@ -468,7 +469,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     let saved = upd;
     await syncOk(async () => {
       const rows = await db.upsert('offerten', { id: upd.id, data: upd }, token!);
-      saved = pickRow<Offerte>(rows) ?? upd;
+      saved = mitAktuellemStatus(pickRow<Offerte>(rows) ?? upd);
     });
     setOfferten((p) => p.map((o) => (o.id === saved.id ? saved : o)));
     void teileMerken(saved);

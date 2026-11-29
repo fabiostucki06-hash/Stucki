@@ -5,11 +5,12 @@ import { ActiveOfferteBadge, ActiveOfferteToggle } from './ActiveOfferte';
 import { useActiveOfferte } from '../../hooks/useActiveOfferte';
 import { useSettings } from '../../hooks/useSettings';
 import { offerteNr } from '../../lib/offerte-docs';
-import type { Customer, Offerte, OfferteStatus } from '../../types';
+import { OFFERTE_STATUS, OFFERTE_STATUS_LISTE, istBestellt } from '../../constants/statuses';
+import type { Customer, Offerte } from '../../types';
 import { useApp } from '../../context/AppContext';
 
 /** 'alle' = regular Offerten only (no Materialofferten), 'material' = only Materialofferten,
-    'ab' = accepted Offerten as Auftragsbestätigungen. */
+    'ab' = ordered (also completed) Offerten as Auftragsbestätigungen. */
 export type OfferteListVariant = 'alle' | 'material' | 'ab';
 
 interface OfferteListProps {
@@ -23,14 +24,11 @@ interface OfferteListProps {
   variant?: OfferteListVariant;
 }
 
-const STATUS_LABELS: Record<OfferteStatus, string> = { entwurf: 'Entwurf', versendet: 'Versendet', angenommen: 'Angenommen', abgelehnt: 'Abgelehnt' };
-const STATUS_COLORS: Record<OfferteStatus, string> = { entwurf: 'var(--label2)', versendet: 'var(--orange)', angenommen: 'var(--green)', abgelehnt: 'var(--red)' };
-
 const TITLES: Record<OfferteListVariant, string> = { alle: 'Offerten', material: 'Materialofferten', ab: 'Auftragsbestätigungen' };
 const EMPTY: Record<OfferteListVariant, { text: string }> = {
   alle: { text: 'Noch keine Offerten.' },
   material: { text: 'Noch keine Materialofferten. Eine Materialofferte wird in einer Offerte über „Materialofferte erstellen“ angelegt.' },
-  ab: { text: 'Noch keine Auftragsbestätigungen. Sobald eine Offerte angenommen ist, erscheint sie hier.' },
+  ab: { text: 'Noch keine Auftragsbestätigungen. Sobald eine Offerte bestellt ist, erscheint sie hier.' },
 };
 
 // Older records may lack `art`, so fall back to the generated title prefix.
@@ -53,7 +51,7 @@ export default function OfferteList({ offerten, customers, onOfferteClick, onEdi
   };
 
   const list = variant === 'material' ? offerten.filter(isMaterialofferte)
-    : isAB ? offerten.filter((o) => o.status === 'angenommen')
+    : isAB ? offerten.filter(istBestellt)
     : offerten.filter((o) => !isMaterialofferte(o));
 
   // AB: grouped by whether the customer has signed; otherwise by status.
@@ -62,8 +60,8 @@ export default function OfferteList({ offerten, customers, onOfferteClick, onEdi
         { key: 'offen', label: 'Unterschrift ausstehend', color: 'var(--orange)', items: list.filter((o) => !o.ab?.unterschrift) },
         { key: 'unterschrieben', label: 'Unterschrieben', color: 'var(--green)', items: list.filter((o) => !!o.ab?.unterschrift) },
       ]
-    : (['entwurf', 'versendet', 'angenommen', 'abgelehnt'] as OfferteStatus[]).map((st) => (
-        { key: st, label: STATUS_LABELS[st], color: STATUS_COLORS[st], items: list.filter((o) => o.status === st) }
+    : OFFERTE_STATUS_LISTE.map((st) => (
+        { key: st, ...OFFERTE_STATUS[st], items: list.filter((o) => o.status === st) }
       ));
 
   return (

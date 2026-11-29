@@ -24,7 +24,7 @@ export interface DocAction {
 const busyLabel = (a: DocAction, text = 'Wird erstellt…') =>
   a.busy ? <><Spinner size={13} />&nbsp; {text}</> : a.label;
 
-export function DocSummary({ statusLabel, statusColor, amount, amountLabel, title, meta, children }: {
+export function DocSummary({ statusLabel, statusColor, amount, amountLabel, title, meta, children, umbrechen }: {
   statusLabel: string;
   statusColor: string;
   /** Headline amount on the right ("CHF 1'234.00"). */
@@ -35,6 +35,8 @@ export function DocSummary({ statusLabel, statusColor, amount, amountLabel, titl
   meta: (ReactNode | false | null | undefined)[];
   /** Status pills. */
   children?: ReactNode;
+  /** Status pills wrap instead of scrolling sideways, so all of them are visible on a phone. */
+  umbrechen?: boolean;
 }) {
   return (
     <div className="glass-panel ds-card">
@@ -53,7 +55,7 @@ export function DocSummary({ statusLabel, statusColor, amount, amountLabel, titl
         )}
       </div>
       {meta.filter(Boolean).map((m, i) => <div key={i} className="ds-meta">{m}</div>)}
-      {children && <div className="ds-pills h-scroll" role="group" aria-label="Status ändern">{children}</div>}
+      {children && <div className={`ds-pills h-scroll${umbrechen ? ' ds-pills-wrap' : ''}`} role="group" aria-label="Status ändern">{children}</div>}
     </div>
   );
 }

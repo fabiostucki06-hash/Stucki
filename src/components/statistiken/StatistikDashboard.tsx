@@ -72,7 +72,6 @@ export default function StatistikDashboard({ orders, offerten, rechnungen, custo
   const doneOrders       = monthOrders.filter((o) => o.status === 'abgeschlossen' || o.status === 'zahlung_erhalten');
   const newCustomers     = customers.filter((c) => inMonth(c.createdAt, viewYear, viewMonth));
   const monthOfferten    = offerten.filter((o) => inMonth(o.createdAt, viewYear, viewMonth));
-  const acceptedOfferten = monthOfferten.filter((o) => o.status === 'angenommen');
 
   // Service breakdown from all-time data
   const serviceCounts: Record<string, number> = {};
@@ -193,7 +192,8 @@ export default function StatistikDashboard({ orders, offerten, rechnungen, custo
               ['Erledigt', doneOrders.length],
               ['Neue Kunden', newCustomers.length],
               ['Offerten', monthOfferten.length],
-              ['Angenommen', acceptedOfferten.length],
+              ['Offerten bestellt', monthOfferten.filter((o) => o.status === 'bestellt').length],
+              ['Offerten abgeschlossen', monthOfferten.filter((o) => o.status === 'abgeschlossen').length],
             ].map(([label, value]) => (
               <div key={label} className="stx-activity-item">
                 <span className="stx-activity-value">{value}</span>

@@ -6,7 +6,7 @@ import type { Offerte } from '../types';
 export const isOpenOfferte = (o: Offerte): boolean => o.status === 'entwurf' || o.status === 'versendet';
 
 /** The active Offerte (see getActiveOfferteId), or undefined when none is
-    selected or the remembered one was accepted, rejected or deleted since. */
+    selected or the remembered one was ordered, completed, rejected or deleted since. */
 export function useActiveOfferte(offerten: Offerte[]): Offerte | undefined {
   const id = useSyncExternalStore(subscribeActiveOfferteId, getActiveOfferteId);
   return id ? offerten.find((o) => o.id === id && isOpenOfferte(o)) : undefined;

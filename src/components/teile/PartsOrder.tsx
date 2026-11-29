@@ -15,7 +15,7 @@ interface PartsOrderProps {
   onSave: (positionen: Position[], status: MaterialStatus) => Promise<void>;
 }
 
-/** "Teile bestellen" entry for an Auftrag / accepted Offerte: a button with
+/** "Teile bestellen" entry for an Auftrag / ordered Offerte: a button with
     the order progress that opens the ordering hub. Renders nothing when the
     document has no material positions. */
 export default function PartsOrder({ docLabel, positionen, onSave }: PartsOrderProps) {

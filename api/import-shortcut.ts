@@ -46,7 +46,7 @@ interface RpcResult {
 const ERRORS: Record<ErrorCode, { error: string; message: string }> = {
   no_active_offerte: { error: 'Keine aktive Offerte gewählt', message: 'Keine aktive Offerte gewählt – Teil bitte in GarageOS zuordnen.' },
   offerte_not_found: { error: 'Active offer not found', message: 'Die gewählte Offerte existiert nicht mehr.' },
-  offerte_closed: { error: 'Active offer is no longer open', message: 'Die aktive Offerte ist bereits angenommen oder abgelehnt.' },
+  offerte_closed: { error: 'Active offer is no longer open', message: 'Die aktive Offerte ist bereits bestellt, abgeschlossen oder abgelehnt.' },
   incomplete_part: { error: 'Could not read title or price', message: 'Titel oder Preis nicht erkannt – Teil bitte in GarageOS ergänzen.' },
 };
 

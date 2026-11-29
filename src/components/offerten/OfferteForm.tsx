@@ -8,19 +8,13 @@ import { ohneAltenFehler, zeAutomatisch } from '../../lib/ze-memory';
 import { setMaterialFeld } from '../../lib/marge';
 import { festpreisSummen, istKleinteilOfferte, kleinteilFaellig, kleinteilOffertePosition, KLEINTEIL_OFFERTE_PREIS } from '../../lib/sonderpositionen';
 import { materialZuerst } from '../../lib/utils';
+import { OFFERTE_STATUS, OFFERTE_STATUS_LISTE } from '../../constants/statuses';
 import { useAutoSave } from '../../hooks/useAutoSave';
 import { useZeSpeicher } from '../../hooks/useZeSpeicher';
 import { useApp } from '../../context/AppContext';
 import { useDokNummer } from '../../hooks/useDokNummer';
 
 type OfferteData = Omit<Offerte, 'id' | 'offertNumber' | 'createdAt'> & { offertNumber: number };
-
-const STATUS_OPTS: [OfferteStatus, string][] = [
-  ['entwurf',    'Entwurf'],
-  ['versendet',  'Versendet'],
-  ['angenommen', 'Angenommen'],
-  ['abgelehnt',  'Abgelehnt'],
-];
 
 interface OfferteFormProps {
   customers: Customer[];
@@ -284,7 +278,7 @@ export default function OfferteForm({ customers, onSave, onDone, initial, prefil
             <div className="cf-field df-span2">
               <label className="cf-label">Status</label>
               <select className="cf-select" value={status} onChange={(e) => setStatus(e.target.value as OfferteStatus)}>
-                {STATUS_OPTS.map(([s, l]) => <option key={s} value={s}>{l}</option>)}
+                {OFFERTE_STATUS_LISTE.map((s) => <option key={s} value={s}>{OFFERTE_STATUS[s].label}</option>)}
               </select>
             </div>
           )}

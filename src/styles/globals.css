@@ -332,6 +332,7 @@ button{touch-action:manipulation;-webkit-font-smoothing:antialiased;font-family:
 .ds-meta{font-size:13.5px;color:var(--label2);margin-top:4px;overflow-wrap:anywhere}
 .ds-meta:first-of-type{margin-top:8px}
 .ds-pills{margin-top:10px;padding-top:10px;border-top:1px solid var(--border);gap:6px}
+.ds-pills-wrap{flex-wrap:wrap}
 .ds-pills .pill-btn{padding:4px 10px;font-size:12.5px}
 
 /* ── Document detail: action card (DocActions) ── */

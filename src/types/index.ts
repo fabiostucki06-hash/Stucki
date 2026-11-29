@@ -186,7 +186,8 @@ export interface Order {
   materialStatus?: MaterialStatus;
 }
 
-export type OfferteStatus = 'entwurf' | 'versendet' | 'angenommen' | 'abgelehnt';
+/** Labels, colours and older values: constants/statuses. */
+export type OfferteStatus = 'entwurf' | 'versendet' | 'bestellt' | 'abgeschlossen' | 'abgelehnt';
 
 export interface ArbeitPosition {
   typ: 'arbeit';
@@ -235,13 +236,13 @@ export interface MaterialPosition {
   wartung?: string;
 }
 
-/** How far the parts of an Auftrag / accepted Offerte are ordered. Derived
+/** How far the parts of an Auftrag / ordered Offerte are ordered. Derived
     from the positions' `bestellt` flags whenever one is ticked. */
 export type MaterialStatus = 'offen' | 'teilweise' | 'bestellt';
 
 export type Position = ArbeitPosition | MaterialPosition;
 
-/** Auftragsbestätigung data captured on an accepted Offerte. The AB itself is
+/** Auftragsbestätigung data captured on an ordered Offerte. The AB itself is
     the Offerte rendered with these fields — same positions and payment terms. */
 export interface AuftragsBestaetigung {
   /** Ungefährer Zeitpunkt der Fertigstellung (free text, e.g. "KW 44" or a date). */

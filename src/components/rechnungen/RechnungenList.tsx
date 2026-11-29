@@ -64,7 +64,7 @@ export default function RechnungenList({ rechnungen: all, customers, onRechnungC
           {(isAnz || isSchluss) && (
             <div style={{ fontSize: 13, color: 'var(--label3)', marginTop: 6 }}>
               {isAnz
-                ? 'Anzahlungsrechnungen werden in einer angenommenen Offerte erstellt.'
+                ? 'Anzahlungsrechnungen werden in einer bestellten Offerte erstellt.'
                 : 'Schlussrechnungen werden aus einer Anzahlungsrechnung erstellt.'}
             </div>
           )}

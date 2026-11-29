@@ -1,4 +1,4 @@
-import type { OrderStatus } from '../types';
+import type { Offerte, OfferteStatus, OrderStatus } from '../types';
 
 export interface StatusConfig {
   label: string;
@@ -25,3 +25,24 @@ export const SO: OrderStatus[] = [
   'zahlung_erhalten',
   'abgeschlossen',
 ];
+
+/** Offerte statuses with label and colour, in display order. */
+export const OFFERTE_STATUS: Record<OfferteStatus, { label: string; color: string }> = {
+  entwurf:       { label: 'Entwurf',       color: 'var(--label2)' },
+  versendet:     { label: 'Versendet',     color: 'var(--orange)' },
+  bestellt:      { label: 'Bestellt',      color: 'var(--accent-text)' },
+  abgeschlossen: { label: 'Abgeschlossen', color: 'var(--green)' },
+  abgelehnt:     { label: 'Abgelehnt',     color: 'var(--red)' },
+};
+
+export const OFFERTE_STATUS_LISTE = Object.keys(OFFERTE_STATUS) as OfferteStatus[];
+
+/** The customer ordered it; stays true once it is completed. Such an Offerte
+    has an Auftragsbestätigung and its parts can be ordered. */
+export const istBestellt = (o: Pick<Offerte, 'status'>): boolean => o.status === 'bestellt' || o.status === 'abgeschlossen';
+
+/** Offerten stored with the former status "Angenommen" (also by an app version
+    still open on another device) are "Bestellt". Applied to every Offerte read
+    from the database; the new value is stored with its next save. */
+export const mitAktuellemStatus = (o: Offerte): Offerte =>
+  (o.status as string) === 'angenommen' ? { ...o, status: 'bestellt' } : o;

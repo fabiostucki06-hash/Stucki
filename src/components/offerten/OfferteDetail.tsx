@@ -13,7 +13,8 @@ import { useSettings } from '../../hooks/useSettings';
 import { formatDateCH, buildDocumentFilename, printWithFilename } from '../../lib/utils';
 import { offerteNr, sumPositions, todayISO, roundToRappen, ANZAHLUNG_PROZENT, offerteNotizen, anzahlungErforderlich, anzahlungMoeglich, anzahlungAufteilung } from '../../lib/offerte-docs';
 import { festpreisSummen, positionsArt, positionsText } from '../../lib/sonderpositionen';
-import type { AuftragsBestaetigung, Customer, Offerte, OfferteStatus, Position, Rechnung } from '../../types';
+import { OFFERTE_STATUS, OFFERTE_STATUS_LISTE, istBestellt } from '../../constants/statuses';
+import type { AuftragsBestaetigung, Customer, Offerte, Position, Rechnung } from '../../types';
 
 interface OfferteDetailProps {
   offerte: Offerte;
@@ -40,14 +41,6 @@ interface OfferteDetailProps {
       the AB, so "Dokumente" offers only the AB PDF and prints as AB. */
   view?: 'ab';
 }
-
-type StatusMeta = { c: string; l: string };
-const ST_META: Record<OfferteStatus, StatusMeta> = {
-  entwurf:    { c: 'var(--label2)', l: 'Entwurf'    },
-  versendet:  { c: 'var(--orange)', l: 'Versendet'  },
-  angenommen: { c: 'var(--green)',  l: 'Angenommen' },
-  abgelehnt:  { c: 'var(--red)',    l: 'Abgelehnt'  },
-};
 
 export default function OfferteDetail({ offerte, customer, onClose, onUpdate, onDelete, onEdit, onDuplicate, onCreateAuftrag, onCreateRechnung, onCreateMaterialofferte, onCreateAnzahlung, anzahlung, schlussrechnungNumber, onCreateSchlussrechnung, onShowAb, view }: OfferteDetailProps) {
   const [creatingSchluss, setCreatingSchluss] = useState(false);
@@ -90,7 +83,9 @@ export default function OfferteDetail({ offerte, customer, onClose, onUpdate, on
     setAb(offerte.ab ?? {});
   }, [dirty, offerte.id, offerte.positionen, offerte.zahlungsziel, offerte.zahlungsbedingung, offerte.zusatznotiz, offerte.anzahlungErforderlich, offerte.ab]);
 
-  const sc = ST_META[offerte.status] ?? ST_META.entwurf;
+  const sc = OFFERTE_STATUS[offerte.status] ?? OFFERTE_STATUS.entwurf;
+  // Ordered by the customer, also once completed: AB and ordering of the parts.
+  const bestellt = istBestellt(offerte);
   const isExpired = offerte.gueltigBis && new Date(offerte.gueltigBis) < new Date();
 
   const acceptedCount = posAccepted.filter(Boolean).length;
@@ -115,9 +110,9 @@ export default function OfferteDetail({ offerte, customer, onClose, onUpdate, on
 
   /* "Dokumente" only offers the document this sheet is about: the AB in the AB
      view; a reine Materialofferte only itself; a Haupt-Offerte itself plus its
-     AB once accepted. Drucken names the printout after that same document. */
+     AB once ordered. Drucken names the printout after that same document. */
   const isAbView = view === 'ab';
-  const hasAb = offerte.status === 'angenommen' && positionen.length > 0;
+  const hasAb = bestellt && positionen.length > 0;
   const showDocPdf = !isAbView;
   const showAbPdf = hasAb && (isAbView || offerte.art !== 'material');
   const printName = isAbView ? 'Auftragsbestätigung' : docName;
@@ -146,7 +141,7 @@ export default function OfferteDetail({ offerte, customer, onClose, onUpdate, on
   const reihenfolge =
     anzahlung ? ['schluss', 'auftrag', 'rechnung', 'ab', 'material', 'anzahlung']
     : offerte.art === 'material' && mitAnzahlung ? ['anzahlung', 'ab', 'auftrag', 'rechnung', 'material', 'schluss']
-    : isAbView || offerte.status === 'angenommen' ? ['auftrag', 'rechnung', 'ab', 'anzahlung', 'material', 'schluss']
+    : isAbView || bestellt ? ['auftrag', 'rechnung', 'ab', 'anzahlung', 'material', 'schluss']
     : ['ab', 'auftrag', 'rechnung', 'anzahlung', 'material', 'schluss'];
   const verfuegbar = positionen.length > 0
     ? reihenfolge.map((k) => schritte[k]).filter((a): a is DocAction => !!a)
@@ -193,8 +188,8 @@ export default function OfferteDetail({ offerte, customer, onClose, onUpdate, on
       zusatznotiz: zusatznotiz || undefined,
       anzahlungErforderlich: mitAnzahlung,
       notizen: offerteNotizen(offerte.notizen, mitAnzahlung) || undefined,
-      // AB data only exists once the Offerte was accepted (or already has some).
-      ab: offerte.status === 'angenommen' || offerte.ab ? { ...ab, name: abName, ort: abOrt, datum: abDatum } : undefined,
+      // AB data only exists once the Offerte was ordered (or already has some).
+      ab: bestellt || offerte.ab ? { ...ab, name: abName, ort: abOrt, datum: abDatum } : undefined,
       ...patch,
     };
   }
@@ -254,19 +249,21 @@ export default function OfferteDetail({ offerte, customer, onClose, onUpdate, on
     exportAuftragsbestaetigungPDF(abPayload(), customer, signature);
   }
 
-  /* The AB is this Offerte accepted: same positions, amounts, customer, notes and
-     terms. Accepting stores the AB fields, then the AB PDF is generated and the
+  /* The AB is this Offerte ordered: same positions, amounts, customer, notes and
+     terms. It sets the status to Bestellt (a completed Offerte stays
+     Abgeschlossen) and stores the AB fields, then the AB PDF is generated and the
      sheet switches to the AB view. */
   async function handleCreateAb() {
     if (acceptedCount === 0) return;
     setCreatingAb(true);
     try {
       const abData = { ...ab, name: abName, ort: abOrt, datum: abDatum };
-      if (offerte.status !== 'angenommen' || dirty) {
-        await onUpdate(buildPayload({ status: 'angenommen', ab: abData }));
+      const status = bestellt ? offerte.status : 'bestellt';
+      if (!bestellt || dirty) {
+        await onUpdate(buildPayload({ status, ab: abData }));
         setDirty(false);
       }
-      await exportAuftragsbestaetigungPDF({ ...abPayload(), status: 'angenommen', ab: abData }, customer, signature);
+      await exportAuftragsbestaetigungPDF({ ...abPayload(), status, ab: abData }, customer, signature);
       onShowAb?.();
     } catch {
       // onUpdate already toasted the reason.
@@ -333,7 +330,7 @@ export default function OfferteDetail({ offerte, customer, onClose, onUpdate, on
       )}
 
       <DocSummary
-        statusLabel={sc.l} statusColor={sc.c}
+        statusLabel={sc.label} statusColor={sc.color} umbrechen
         title={offerte.titel}
         amount={`CHF ${acceptedTotal.toFixed(2)}`}
         amountLabel={acceptedCount < positionen.length ? `${acceptedCount}/${positionen.length} Pos.` : 'Total'}
@@ -343,7 +340,7 @@ export default function OfferteDetail({ offerte, customer, onClose, onUpdate, on
           (offerte.version ?? 1) > 1 && `Version ${offerte.version}${offerte.art === 'material' ? ' · reine Materialofferte' : ''} · basiert auf Offerte #${offerte.offertNumber}`,
         ]}
       >
-        {(Object.entries(ST_META) as [OfferteStatus, StatusMeta][]).map(([s, meta]) => (
+        {OFFERTE_STATUS_LISTE.map((s) => (
           <button
             key={s}
             onClick={async () => {
@@ -361,7 +358,7 @@ export default function OfferteDetail({ offerte, customer, onClose, onUpdate, on
             className={`pill-btn ${offerte.status === s ? 'pill-btn-active' : 'pill-btn-inactive'}`}
             style={{ opacity: saving ? 0.5 : 1 }}
           >
-            {saving && offerte.status === s ? <Spinner size={12} /> : meta.l}
+            {saving && offerte.status === s ? <Spinner size={12} /> : OFFERTE_STATUS[s].label}
           </button>
         ))}
       </DocSummary>
@@ -515,7 +512,7 @@ export default function OfferteDetail({ offerte, customer, onClose, onUpdate, on
         )}
       </div>
 
-      {offerte.status === 'angenommen' && (
+      {bestellt && (
         <PartsOrder
           docLabel={`${docName} #${nr}`}
           positionen={positionen}
@@ -527,8 +524,8 @@ export default function OfferteDetail({ offerte, customer, onClose, onUpdate, on
         />
       )}
 
-      {/* ── Auftragsbestätigung (nur bei angenommener Offerte) ── */}
-      {offerte.status === 'angenommen' && positionen.length > 0 && (
+      {/* ── Auftragsbestätigung (nur bei bestellter oder abgeschlossener Offerte) ── */}
+      {hasAb && (
         <div className="glass-panel ab-panel">
           <div className="ab-panel-title">Auftragsbestätigung</div>
           <div className="sf-subhead" style={{ color: 'var(--label2)', marginBottom: 12 }}>
