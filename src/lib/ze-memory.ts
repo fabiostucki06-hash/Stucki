@@ -156,8 +156,9 @@ type AutoZeile = { beschreibung: string; ze?: string; zeAuto?: boolean; zeHint?:
 /**
  * A form row after its description (or vehicle) changed: a ZE typed by hand
  * stays as it is; otherwise the stored ZE for the task and vehicle is filled
- * in (`zeAuto`), and a ZE filled in that way is cleared again when nothing
- * matches any more. Never invents a value.
+ * in (`zeAuto`). A ZE filled in that way, or found with ✦ (`zeKI`), belongs
+ * to the previous task or vehicle and is cleared when nothing matches any
+ * more. Never invents a value.
  */
 export function zeAutomatisch<R extends AutoZeile>(r: R, typ: ZeEintrag['typ'], alle: ZeEintrag[], v?: Partial<Vehicle>): R {
   if (zahl(r.ze) && !r.zeAuto && !r.zeKI) return r;
@@ -166,8 +167,11 @@ export function zeAutomatisch<R extends AutoZeile>(r: R, typ: ZeEintrag['typ'], 
     if (r.zeAuto && r.ze === t.ze && r.zeHint === t.hinweis) return r;
     return { ...r, ze: t.ze, zeAuto: true, zeHint: t.hinweis, ...(typ === 'arbeit' && { zeKI: false }) };
   }
-  return r.zeAuto ? { ...r, ze: '', zeAuto: false, zeHint: '' } : r;
+  return r.zeAuto || r.zeKI ? { ...r, ze: '', zeAuto: false, zeHint: '', ...(typ === 'arbeit' && { zeKI: false }) } : r;
 }
+
+/** "KI-Fehler" was stored as a line's hint by earlier versions. */
+export const ohneAltenFehler = (hint?: string): string => (!hint || hint === 'KI-Fehler' ? '' : hint);
 
 /**
  * Offerte from the Wartungsplan: Arbeit lines still without ZE get the ZE

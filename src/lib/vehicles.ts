@@ -59,10 +59,6 @@ export const fahrzeugLabel = (v: Partial<FahrzeugFelder>): string =>
 export const fahrzeugChips = (v: Partial<FahrzeugFelder> | undefined): string[] =>
   v ? [v.marke, v.modell, v.kennzeichen, v.km ? `${formatKm(v.km)} km` : ''].filter((x): x is string => !!x) : [];
 
-/** "Marke Modell Motor Kennzeichen 85000km", for the KI-ZE estimate. */
-export const fahrzeugText = (v: Partial<FahrzeugFelder> | undefined): string =>
-  v ? [v.marke, v.modell, v.motor, v.motorcode, v.antrieb, v.kennzeichen, v.km ? v.km + 'km' : ''].filter(Boolean).join(' ') || 'unbekannt' : 'unbekannt';
-
 /** 85000 → "85'000" (Swiss thousands separator). */
 export function formatKm(km: string | number | undefined): string {
   const n = typeof km === 'number' ? km : parseInt(String(km ?? '').replace(/\D/g, ''), 10);

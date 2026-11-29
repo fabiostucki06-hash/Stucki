@@ -192,6 +192,8 @@ export interface ArbeitPosition {
   ze: string;
   stundenansatz: string;
   preis: string;
+  /** The ZE come from a published source found with ✦ (`zeHint` names it), not
+      from the workshop: never learned (lib/ze-memory) until typed by hand. */
   zeKI?: boolean;
   zeLoading?: boolean;
   zeHint?: string;

@@ -7,13 +7,13 @@ import DatumInput from '../ui/DatumInput';
 import { berechneFaelligAm, STANDARD_FRIST } from '../../lib/zahlungsfrist';
 import NummerField, { parseNummer } from '../ui/NummerField';
 import { materialPreis, materialZeSumme, zeBetrag, zeMinuten } from '../../lib/ze';
-import { zeAutomatisch } from '../../lib/ze-memory';
+import { ohneAltenFehler, zeAutomatisch } from '../../lib/ze-memory';
 import { setMaterialFeld } from '../../lib/marge';
 import { festpreisSummen } from '../../lib/sonderpositionen';
 import { useAutoSave } from '../../hooks/useAutoSave';
+import { useZeSuche } from '../../hooks/useZeSuche';
 import { useApp } from '../../context/AppContext';
 import { SFChevron } from '../Icons';
-import { fahrzeugText } from '../../lib/vehicles';
 import { echteBeanstandungen, formatDateCH, materialZuerst } from '../../lib/utils';
 import type { Customer, Order, Offerte, ArbeitPosition, MaterialPosition, Rechnung, RechnungKategorie } from '../../types';
 
@@ -33,20 +33,6 @@ interface RechnungFormProps {
   nummerVorschlag: number;
   /** Whether another Rechnung already has this number. */
   nummerVergeben: (n: number) => boolean;
-}
-
-async function schaetzeZEmitKI(beschreibung: string, fz: string): Promise<{ ze: string; begruendung: string }> {
-  const res = await fetch('https://api.anthropic.com/v1/messages', {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      model: 'claude-sonnet-4-20250514', max_tokens: 150,
-      messages: [{ role: 'user', content: `Du bist Automechaniker Schweiz. Schätze ZE (1 ZE=0.6min) für:\nFahrzeug: ${fz}\nArbeit: ${beschreibung}\nNur JSON: {"ze":<Zahl>,"begruendung":"<max 60 Zeichen>"}` }],
-    }),
-  });
-  const data = await res.json();
-  const text = (data.content || []).map((b: { text?: string }) => b.text || '').join('');
-  const parsed = JSON.parse(text.replace(/```json|```/g, '').trim());
-  return { ze: String(Math.round(parsed.ze)), begruendung: parsed.begruendung };
 }
 
 const KATEGORIE_OPTS: [RechnungKategorie, string][] = [
@@ -87,7 +73,7 @@ export default function RechnungForm({ customers, orders, offerten, onSave, onDo
   const [titel,        setTitel]        = useState(initial?.titel ?? '');
   const [arbeit,       setArbeit]       = useState<ArbeitRow[]>(() => {
     const ap = (initial?.positionen ?? []).filter((p): p is ArbeitPosition => p.typ === 'arbeit');
-    return ap.length ? ap.map((p) => ({ ...p, zeLoading: false, zeHint: p.zeHint ?? '' })) : [newArbeit()];
+    return ap.length ? ap.map((p) => ({ ...p, zeLoading: false, zeHint: ohneAltenFehler(p.zeHint) })) : [newArbeit()];
   });
   const [material,     setMaterial]     = useState<MaterialRow[]>(() => {
     const mp = (initial?.positionen ?? []).filter((p): p is MaterialPosition => p.typ === 'material');
@@ -115,9 +101,9 @@ export default function RechnungForm({ customers, orders, offerten, onSave, onDo
     vidGeprueft.current = vid;
     setArbeit((a) => a.map((p) => {
       const q = zeAutomatisch(p, 'arbeit', zeEintraege, selectedVehicle);
-      if (q === p) return p;
+      if (q === p) return p.zeMeldung && !p.zeLoading ? { ...p, zeMeldung: undefined } : p;
       const ze = parseFloat(q.ze) || 0;
-      return { ...q, preis: ze ? zeBetrag(ze).toFixed(2) : '' };
+      return { ...q, zeMeldung: undefined, preis: ze ? zeBetrag(ze).toFixed(2) : '' };
     }));
     setMaterial((m) => m.map((p) => (p.art ? p : zeAutomatisch(p, 'material', zeEintraege, selectedVehicle))));
   }, [vid]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -138,7 +124,7 @@ export default function RechnungForm({ customers, orders, offerten, onSave, onDo
       .filter((p): p is ArbeitPosition => p.typ === 'arbeit')
       .map((p) => {
         const ze = parseFloat(p.ze) || 0;
-        return { ...p, preis: ze ? zeBetrag(ze).toFixed(2) : '', zeLoading: false, zeHint: p.zeHint ?? '' };
+        return { ...p, preis: ze ? zeBetrag(ze).toFixed(2) : '', zeLoading: false, zeHint: ohneAltenFehler(p.zeHint) };
       });
     const materialRows: MaterialRow[] = positions
       .filter((p): p is MaterialPosition => p.typ === 'material')
@@ -173,7 +159,7 @@ export default function RechnungForm({ customers, orders, offerten, onSave, onDo
       .filter((p): p is ArbeitPosition => p.typ === 'arbeit')
       .map((p) => {
         const ze = parseFloat(p.ze) || 0;
-        return { ...p, preis: ze ? zeBetrag(ze).toFixed(2) : '', zeLoading: false, zeHint: p.zeHint ?? '' };
+        return { ...p, preis: ze ? zeBetrag(ze).toFixed(2) : '', zeLoading: false, zeHint: ohneAltenFehler(p.zeHint) };
       });
     const materialRows: MaterialRow[] = positions
       .filter((p): p is MaterialPosition => p.typ === 'material')
@@ -189,6 +175,7 @@ export default function RechnungForm({ customers, orders, offerten, onSave, onDo
   const remA = (i: number) => setArbeit((a) => a.filter((_, j) => j !== i));
   const updA = (i: number, k: string, v: string) => setArbeit((a) => {
     const n = [...a]; n[i] = { ...n[i], [k]: v };
+    if (k === 'beschreibung' || k === 'ze') n[i].zeMeldung = undefined;
     // The ZE stored for this task and vehicle (lib/ze-memory); never a guess, and a ZE typed by hand stays.
     if (k === 'beschreibung') n[i] = zeAutomatisch(n[i], 'arbeit', zeEintraege, selectedVehicle);
     if (k === 'ze') { n[i].zeKI = false; n[i].zeHint = ''; n[i].zeAuto = false; }
@@ -196,21 +183,7 @@ export default function RechnungForm({ customers, orders, offerten, onSave, onDo
     n[i].preis = ze ? zeBetrag(ze).toFixed(2) : '';
     return n;
   });
-  const kiZE = async (i: number) => {
-    const pos = arbeit[i]; if (!pos.beschreibung.trim()) return;
-    setArbeit((a) => { const n = [...a]; n[i] = { ...n[i], zeLoading: true }; return n; });
-    try {
-      const fz = fahrzeugText(selectedVehicle);
-      const r = await schaetzeZEmitKI(pos.beschreibung, fz);
-      setArbeit((a) => {
-        const n = [...a]; const ze = parseFloat(r.ze) || 0;
-        n[i] = { ...n[i], ze: r.ze, zeKI: true, zeHint: r.begruendung, zeLoading: false, preis: ze ? zeBetrag(ze).toFixed(2) : '' };
-        return n;
-      });
-    } catch {
-      setArbeit((a) => { const n = [...a]; n[i] = { ...n[i], zeLoading: false, zeHint: 'KI-Fehler' }; return n; });
-    }
-  };
+  const kiZE = useZeSuche(arbeit, setArbeit, selectedVehicle);
 
   const addM = () => setMaterial((m) => [...m, newMaterial()]);
   const remM = (i: number) => setMaterial((m) => m.filter((_, j) => j !== i));

@@ -17,8 +17,9 @@ import { useApp } from '../../context/AppContext';
 /* Shared building blocks for the Offerte / Rechnung / Auftrag creation forms
    (styles: `.df-*` in globals.css). */
 
-/** `zeAuto`: the ZE was filled in from a stored entry (lib/ze-memory); UI only, never stored. */
-export type ArbeitRow   = ArbeitPosition & { zeLoading: boolean; zeHint: string; zeAuto?: boolean };
+/** `zeAuto`: the ZE was filled in from a stored entry (lib/ze-memory); `zeMeldung`:
+    what the ✦ search did (hooks/useZeSuche). UI only, never stored. */
+export type ArbeitRow   = ArbeitPosition & { zeLoading: boolean; zeHint: string; zeAuto?: boolean; zeMeldung?: string };
 export type MaterialRow = MaterialPosition & { zeAuto?: boolean; zeHint?: string };
 
 export const fCHF = (n: number) => 'CHF ' + n.toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g, "'");
@@ -332,7 +333,7 @@ export function PositionenEditor({
     arbeit: arbeit.map((_, i) => i),
     pauschale: pauschalZeilen.map(({ i }) => i),
   };
-  // A KI estimate writes its result back by row index, so Arbeit stays put meanwhile.
+  // The ✦ search writes its result back by row index, so Arbeit stays put meanwhile.
   const arbeitBusy = arbeit.some((p) => p.zeLoading);
   const moveFn = (g: MoveGroup) => (g === 'arbeit' ? onArbeitMove : onMaterialMove);
   const [drag, setDrag] = useState<DragState | null>(null);
@@ -565,7 +566,7 @@ export function PositionenEditor({
           <button
             type="button" className={`mf-pos-ki df-c-ki${pos.zeKI ? ' ki-active' : ''}`}
             onClick={() => onKiZE(i)} disabled={pos.zeLoading || !pos.beschreibung.trim()}
-            title="KI-Schätzung anfordern" aria-label="KI-Schätzung anfordern"
+            title="ZE suchen: gespeicherte, sonst belegte Arbeitszeit" aria-label="ZE suchen"
           >
             {pos.zeLoading ? <Spinner size={10} /> : '✦'}
           </button>
@@ -578,7 +579,8 @@ export function PositionenEditor({
             disabled={arbeitBusy} aria-label="Arbeit entfernen" title="Arbeit entfernen"
           ><SFXmark /></button>
         </div>
-        {pos.zeAuto && pos.zeHint && <div className="df-ze-hint">{pos.zeHint}</div>}
+        {(pos.zeAuto || pos.zeKI) && pos.zeHint && <div className="df-ze-hint">{pos.zeHint}</div>}
+        <div role="status">{pos.zeMeldung && <div className="df-ze-hint">{pos.zeMeldung}</div>}</div>
         </Fragment>
       ); })}
       {pauschalZeilen.map(({ pos, i }) => { const row = rowProps('pauschale', i); return (

@@ -4,14 +4,14 @@ import type { Customer, ArbeitPosition, MaterialPosition, Offerte, OfferteStatus
 import { offerteNotizen, anzahlungErforderlich, anzahlungMoeglich, anzahlungAufteilung, sindVorkasseTerms, ANZAHLUNG_PROZENT, VORKASSE_BEDINGUNG, SCHLUSSRECHNUNG_NOTIZ } from '../../lib/offerte-docs';
 import NummerField, { parseNummer } from '../ui/NummerField';
 import { materialPreis, materialZeSumme, ohneMaterialZe, positionTotals, zeBetrag, zeMinuten } from '../../lib/ze';
-import { zeAutomatisch } from '../../lib/ze-memory';
+import { ohneAltenFehler, zeAutomatisch } from '../../lib/ze-memory';
 import { setMaterialFeld } from '../../lib/marge';
 import { festpreisSummen, istKleinteilOfferte, kleinteilFaellig, kleinteilOffertePosition, KLEINTEIL_OFFERTE_PREIS } from '../../lib/sonderpositionen';
 import { materialZuerst } from '../../lib/utils';
 import { useAutoSave } from '../../hooks/useAutoSave';
+import { useZeSuche } from '../../hooks/useZeSuche';
 import { useApp } from '../../context/AppContext';
 import { useDokNummer } from '../../hooks/useDokNummer';
-import { fahrzeugText } from '../../lib/vehicles';
 
 type OfferteData = Omit<Offerte, 'id' | 'offertNumber' | 'createdAt'> & { offertNumber: number };
 
@@ -37,20 +37,6 @@ interface OfferteFormProps {
   /** Pre-fills the material tab with one row (e.g. from the part-import flow). Ignored when `initial` is set. */
   prefillMaterial?: MaterialPosition;
   prefillCustomerId?: string;
-}
-
-async function schaetzeZEmitKI(beschreibung: string, fz: string): Promise<{ ze: string; begruendung: string }> {
-  const res = await fetch('https://api.anthropic.com/v1/messages', {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      model: 'claude-sonnet-4-20250514', max_tokens: 150,
-      messages: [{ role: 'user', content: `Du bist Automechaniker Schweiz. Schätze ZE (1 ZE=0.6min) für:\nFahrzeug: ${fz}\nArbeit: ${beschreibung}\nNur JSON: {"ze":<Zahl>,"begruendung":"<max 60 Zeichen>"}` }],
-    }),
-  });
-  const data = await res.json();
-  const text = (data.content || []).map((b: { text?: string }) => b.text || '').join('');
-  const parsed = JSON.parse(text.replace(/```json|```/g, '').trim());
-  return { ze: String(Math.round(parsed.ze)), begruendung: parsed.begruendung };
 }
 
 const newArbeit   = (): ArbeitRow   => ({ typ: 'arbeit',   beschreibung: '', ze: '', stundenansatz: '80', preis: '', zeKI: false, zeLoading: false, zeHint: '' });
@@ -92,7 +78,7 @@ export default function OfferteForm({ customers, onSave, onDone, initial, prefil
   const [titel,      setTitel]      = useState(initial?.titel ?? '');
   const [arbeit,     setArbeit]     = useState<ArbeitRow[]>(() => {
     const ap = (initial?.positionen ?? []).filter((p): p is ArbeitPosition => p.typ === 'arbeit');
-    if (ap.length) return ap.map((p) => ({ ...p, zeLoading: false, zeHint: p.zeHint ?? '' }));
+    if (ap.length) return ap.map((p) => ({ ...p, zeLoading: false, zeHint: ohneAltenFehler(p.zeHint) }));
     // A new Offerte starts with an empty row to type into; a stored one whose labor
     // was deleted stays without (like Material), "+ Arbeit" adds one again.
     return initial ? [] : [{ ...newArbeit(), wartung: tagFuer([]) }];
@@ -123,9 +109,9 @@ export default function OfferteForm({ customers, onSave, onDone, initial, prefil
     vidGeprueft.current = vid;
     setArbeit((a) => a.map((p) => {
       const q = zeAutomatisch(p, 'arbeit', zeEintraege, selectedVehicle);
-      if (q === p) return p;
+      if (q === p) return p.zeMeldung && !p.zeLoading ? { ...p, zeMeldung: undefined } : p;
       const ze = parseFloat(q.ze) || 0;
-      return { ...q, preis: ze ? zeBetrag(ze).toFixed(2) : '' };
+      return { ...q, zeMeldung: undefined, preis: ze ? zeBetrag(ze).toFixed(2) : '' };
     }));
     setMaterial((m) => m.map((p) => (p.art ? p : zeAutomatisch(p, 'material', zeEintraege, selectedVehicle))));
   }, [vid]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -134,6 +120,7 @@ export default function OfferteForm({ customers, onSave, onDone, initial, prefil
   const remA = (i: number) => setArbeit((a) => a.filter((_, j) => j !== i));
   const updA = (i: number, k: string, v: string) => setArbeit((a) => {
     const n = [...a]; n[i] = { ...n[i], [k]: v };
+    if (k === 'beschreibung' || k === 'ze') n[i].zeMeldung = undefined;
     // The ZE stored for this task and vehicle (lib/ze-memory); never a guess, and a ZE typed by hand stays.
     if (k === 'beschreibung') n[i] = zeAutomatisch(n[i], 'arbeit', zeEintraege, selectedVehicle);
     if (k === 'ze') { n[i].zeKI = false; n[i].zeHint = ''; n[i].zeAuto = false; }
@@ -141,21 +128,7 @@ export default function OfferteForm({ customers, onSave, onDone, initial, prefil
     n[i].preis = ze ? zeBetrag(ze).toFixed(2) : '';
     return n;
   });
-  const kiZE = async (i: number) => {
-    const pos = arbeit[i]; if (!pos.beschreibung.trim()) return;
-    setArbeit((a) => { const n = [...a]; n[i] = { ...n[i], zeLoading: true }; return n; });
-    try {
-      const fz = fahrzeugText(selectedVehicle);
-      const r = await schaetzeZEmitKI(pos.beschreibung, fz);
-      setArbeit((a) => {
-        const n = [...a]; const ze = parseFloat(r.ze) || 0;
-        n[i] = { ...n[i], ze: r.ze, zeKI: true, zeHint: r.begruendung, zeLoading: false, preis: ze ? zeBetrag(ze).toFixed(2) : '' };
-        return n;
-      });
-    } catch {
-      setArbeit((a) => { const n = [...a]; n[i] = { ...n[i], zeLoading: false, zeHint: 'KI-Fehler' }; return n; });
-    }
-  };
+  const kiZE = useZeSuche(arbeit, setArbeit, selectedVehicle);
 
   const addM = () => setMaterial((m) => [...m, { ...newMaterial(), wartung: tagFuer(m.filter((p) => !p.art)) }]);
   const remM = (i: number) => setMaterial((m) => m.filter((_, j) => j !== i));
