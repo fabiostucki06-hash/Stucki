@@ -43,7 +43,7 @@ async function suchen(arbeit: string, f: Fahrzeug): Promise<Treffer | null> {
     system: SYSTEM,
     parts: [{ text: `Arbeit: ${arbeit}\n\nFahrzeug:\n${FELDER.filter((k) => f[k]).map((k) => `- ${k}: ${f[k]}`).join('\n')}` }],
     search: true,
-    timeoutMs: 45_000,
+    timeoutMs: 75_000,
   });
   const ki = jsonAusText<KiAntwort>(a.text);
   if (!ki) {

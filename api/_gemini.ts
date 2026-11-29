@@ -5,19 +5,23 @@
 
 declare const process: { env: Record<string, string | undefined> };
 
-/** Lightweight Flash model with the high free-tier quota. */
-export const GEMINI_MODEL_DEFAULT = 'gemini-2.5-flash';
-/** Used once if the pinned model is no longer offered (404): the alias always points at the current Flash. */
-const GEMINI_MODEL_ALIAS = 'gemini-flash-latest';
-/** Separate free-tier quota bucket: tried once when the main model's quota is used up (only without GEMINI_MODEL). */
-const GEMINI_MODEL_LITE = 'gemini-2.5-flash-lite';
+/** Models in the order they are tried (stable, generateContent + Google Search;
+    checked 2026-11-29). The 2.5 models are closed to new users. The last entry
+    is Google's alias for its current Flash model, for when the others retire. */
+export const GEMINI_MODELLE = ['gemini-3.5-flash-lite', 'gemini-3.6-flash', 'gemini-flash-latest'];
 /** Wait before the one automatic retry after a per-minute rate limit (429). */
 const RETRY_429_MS = 2500;
 
 // Trimmed: a key pasted into Vercel with a trailing newline would fail authentication.
 export const geminiKey = (): string => process.env.GEMINI_API_KEY?.trim() ?? '';
 export const anthropicKey = (): string => process.env.ANTHROPIC_API_KEY?.trim() ?? '';
-export const geminiModel = (): string => process.env.GEMINI_MODEL?.trim() || GEMINI_MODEL_DEFAULT;
+/** GEMINI_MODEL, also as "models/…" or in quotes; '' when unset or not a model id. */
+export function eigenesModell(): string {
+  const m = (process.env.GEMINI_MODEL ?? '').trim().replace(/^["']|["']$/g, '').trim().replace(/^models\//, '');
+  if (!m || /^[a-z0-9][a-z0-9.-]*$/i.test(m)) return m;
+  console.error('[gemini] GEMINI_MODEL is not a model id, using the default');
+  return '';
+}
 
 export const NOT_CONFIGURED = 'Kein KI-Schlüssel in Vercel konfiguriert (Umgebungsvariable GEMINI_API_KEY fehlt).';
 
@@ -58,8 +62,8 @@ function quotaAus(e: GoogleFehler | undefined): { art: QuotaArt; detail: string;
 const QUOTA_TEXT: Record<QuotaArt, string> = {
   minute: 'Gemini-Limit pro Minute erreicht – bitte in einer Minute erneut versuchen.',
   tag: 'Tageskontingent der Gemini API (Free Tier) aufgebraucht – morgen wieder verfügbar oder Abrechnung im Google AI Studio aktivieren.',
-  suche: 'Kontingent für die Google-Suche (Grounding) der Gemini API aufgebraucht – später erneut versuchen oder Abrechnung aktivieren.',
-  kein_kontingent: 'Dieses Gemini-Modell hat im Free Tier kein Kontingent (Limit 0) – GEMINI_MODEL ändern oder Abrechnung aktivieren.',
+  suche: 'Die Google-Suche ist für den Gemini-Schlüssel nicht freigegeben oder ihr Kontingent ist aufgebraucht. Im Free Tier ist sie nicht enthalten – Abrechnung im Google AI Studio prüfen.',
+  kein_kontingent: 'Das Gemini-Modell hat für diesen Schlüssel kein Kontingent (Limit 0) – Abrechnung im Google AI Studio prüfen.',
   unbekannt: 'Zu viele Anfragen an Gemini – bitte kurz warten und erneut versuchen.',
 };
 
@@ -73,6 +77,7 @@ export interface GeminiRequest {
   /** JSON output following this (JSON Schema subset) schema. */
   schema?: Record<string, unknown>;
   maxOutputTokens?: number;
+  /** For the whole call, including retries and fallback models. */
   timeoutMs?: number;
 }
 
@@ -102,8 +107,8 @@ export async function geminiGenerate(req: GeminiRequest): Promise<GeminiAntwort>
   const key = geminiKey();
   const body: Record<string, unknown> = {
     contents: [{ role: 'user', parts: req.parts }],
+    // No temperature: Google recommends the default for Gemini 3 and newer.
     generationConfig: {
-      temperature: 0,
       maxOutputTokens: req.maxOutputTokens ?? 16000,
       ...(req.schema ? { responseMimeType: 'application/json', responseSchema: geminiSchema(req.schema) } : {}),
     },
@@ -111,13 +116,14 @@ export async function geminiGenerate(req: GeminiRequest): Promise<GeminiAntwort>
   if (req.system) body.systemInstruction = { parts: [{ text: req.system }] };
   if (req.search) body.tools = [{ google_search: {} }];
 
-  const senden = async (model: string): Promise<Response> => {
+  const ende = Date.now() + (req.timeoutMs ?? 110_000);
+  const senden = async (model: string, inhalt: Record<string, unknown> = body): Promise<Response> => {
     try {
       return await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
-        body: JSON.stringify(body),
-        signal: AbortSignal.timeout(req.timeoutMs ?? 110_000),
+        body: JSON.stringify(inhalt),
+        signal: AbortSignal.timeout(Math.max(1000, ende - Date.now())),
       });
     } catch (e) {
       throw new GeminiError((e as Error)?.name === 'TimeoutError' ? 'KI-Dienst antwortet nicht (Zeitüberschreitung)' : 'KI-Dienst nicht erreichbar (Netzwerk)', 502);
@@ -129,37 +135,66 @@ export async function geminiGenerate(req: GeminiRequest): Promise<GeminiAntwort>
     candidates?: { content?: { parts?: { text?: string; thought?: boolean }[] }; finishReason?: string;
       groundingMetadata?: { groundingChunks?: { web?: { uri?: string; title?: string } }[] } }[];
   } | null;
-  const eigenesModell = !!process.env.GEMINI_MODEL?.trim();
-  let model = geminiModel();
-  let r = await senden(model);
-  // Pinned default retired by Google: fall back to the Flash alias (an explicit GEMINI_MODEL stays as set).
-  if (r.status === 404 && !eigenesModell) r = await senden((model = GEMINI_MODEL_ALIAS));
-  let json = (await r.json().catch(() => null)) as Json;
-  if (r.status === 429) {
-    let q = quotaAus(json?.error);
+  const eigenes = eigenesModell();
+  const modelle = [...new Set([eigenes, ...GEMINI_MODELLE].filter(Boolean))];
+  const anfragen = async (m: string): Promise<{ r: Response; json: Json }> => {
+    const r = await senden(m);
+    return { r, json: (await r.json().catch(() => null)) as Json };
+  };
+  /** Whether the same model answers without Google Search: then only the search is blocked. */
+  const gehtOhneSuche = async (m: string): Promise<boolean> => {
+    try {
+      const p = await senden(m, { contents: [{ role: 'user', parts: [{ text: 'OK' }] }], generationConfig: { maxOutputTokens: 16 } });
+      await p.body?.cancel();
+      return p.ok;
+    } catch { return false; }
+  };
+
+  // The first rate limit is what gets reported: an unavailable fallback model must not hide it.
+  let limit: GeminiError | null = null;
+  let model = '';
+  let antwort: { r: Response; json: Json } | undefined;
+  for (model of modelle) {
+    try {
+      antwort = await anfragen(model);
+    } catch (e) { throw limit ?? e; }
+    if (antwort.r.status === 404) {
+      console.error(`[gemini] 404 ${model}${model === eigenes ? ' (GEMINI_MODEL)' : ''}: ${antwort.json?.error?.message?.slice(0, 300) ?? ''}`);
+      continue;
+    }
+    if (antwort.r.status !== 429) break;
+
+    let q = quotaAus(antwort.json?.error);
     console.error(`[gemini] 429 ${model}: ${q.art} – ${q.detail}`);
     // Per-minute limit: wait briefly and retry exactly once. A daily / zero quota won't clear in seconds.
     if (q.art === 'minute' || q.art === 'unbekannt') {
       await new Promise((ok) => setTimeout(ok, Math.min(Math.max(RETRY_429_MS, (q.wartenS ?? 0) * 1000), 6000)));
-      r = await senden(model);
-      json = (await r.json().catch(() => null)) as Json;
-      if (r.status === 429) { q = quotaAus(json?.error); console.error(`[gemini] 429 retry ${model}: ${q.art} – ${q.detail}`); }
+      antwort = await anfragen(model);
+      if (antwort.r.status === 404) continue;
+      if (antwort.r.status !== 429) break;
+      q = quotaAus(antwort.json?.error);
+      console.error(`[gemini] 429 retry ${model}: ${q.art} – ${q.detail}`);
     }
-    // Still limited: Flash-Lite has its own free-tier quota (not when GEMINI_MODEL is set on purpose).
-    if (r.status === 429 && !eigenesModell && model !== GEMINI_MODEL_LITE && q.art !== 'suche') {
-      r = await senden((model = GEMINI_MODEL_LITE));
-      json = (await r.json().catch(() => null)) as Json;
-      if (r.status === 429) { q = quotaAus(json?.error); console.error(`[gemini] 429 ${model}: ${q.art} – ${q.detail}`); }
+    // Google often doesn't name the quota: find out whether it is the search.
+    if (req.search && (q.art === 'unbekannt' || q.art === 'kein_kontingent') && await gehtOhneSuche(model)) {
+      console.error(`[gemini] ${model} answers without Google Search: search not available for this key`);
+      q = { ...q, art: 'suche' };
     }
-    if (r.status === 429) throw new GeminiError(QUOTA_TEXT[q.art], 429, 'quota', q.art, `${model}: ${q.detail}`);
+    limit ??= new GeminiError(QUOTA_TEXT[q.art], 429, 'quota', q.art, `${model}: ${q.detail}`);
+    // The search quota is shared by all models, and a model chosen on purpose isn't
+    // replaced because of its quota. Otherwise the next model has its own.
+    if (q.art === 'suche' || model === eigenes) throw limit;
   }
+  if (!antwort) throw new GeminiError('KI-Dienst nicht erreichbar', 502);
+  const { r, json } = antwort;
+  if (limit && !r.ok) throw limit;
 
   if (!r.ok) {
     const msg = json?.error?.message ?? '';
     console.error(`[gemini] ${r.status} ${model}: ${json?.error?.status ?? ''} ${msg.slice(0, 300)}`);
     const schluessel = r.status === 401 || r.status === 403 || json?.error?.details?.some((d) => d.reason === 'API_KEY_INVALID') || /api key/i.test(msg);
     if (schluessel) throw new GeminiError('Der Gemini API Key in Vercel ist ungültig oder hat keinen Zugriff auf die Gemini API.', 502, 'invalid_key');
-    if (r.status === 404) throw new GeminiError(`Gemini-Modell "${model}" nicht verfügbar (GEMINI_MODEL prüfen)`, 502);
+    if (r.status === 404) throw new GeminiError(`Kein Gemini-Modell verfügbar (versucht: ${modelle.join(', ')}) – in Vercel bei GEMINI_MODEL ein verfügbares Modell eintragen.`, 502);
     if (r.status === 400) throw new GeminiError(`Anfrage wurde abgelehnt: ${msg || 'ungültige Anfrage'}`, 422);
     throw new GeminiError(`KI-Dienst nicht erreichbar (${r.status})`, 502);
   }
