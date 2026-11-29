@@ -765,7 +765,6 @@ button{touch-action:manipulation;-webkit-font-smoothing:antialiased;font-family:
 .mf-pos-ki{background:none;border:none;cursor:pointer;font-size:11px;color:var(--label2);padding:3px 4px;border-radius:4px;transition:color 0.12s,background 0.12s;display:flex;align-items:center;justify-content:center;flex-shrink:0;font-family:inherit}
 .mf-pos-ki:hover:not(:disabled){color:var(--teal);background:rgba(50,173,230,0.12)}
 .mf-pos-ki:disabled{opacity:0.30;cursor:default}
-.mf-pos-ki.ki-active{color:var(--teal)}
 .mf-pos-del,.mf-bean-del{background:none;border:none;cursor:pointer;color:var(--label3);padding:4px;display:flex;align-items:center;justify-content:center;border-radius:4px;transition:color 0.12s,background 0.12s;flex-shrink:0;font-family:inherit}
 .mf-pos-del:hover,.mf-bean-del:hover{color:var(--red);background:rgba(239,68,68,0.10)}
 .del-btn-visible{width:28px;height:28px;border-radius:8px;background:rgba(239,68,68,0.16);border:1px solid rgba(239,68,68,0.40);color:var(--red);display:flex;align-items:center;justify-content:center;cursor:pointer;flex-shrink:0;transition:background 0.12s,transform 0.12s;font-family:inherit}
@@ -824,6 +823,10 @@ button{touch-action:manipulation;-webkit-font-smoothing:antialiased;font-family:
 .df-arbeit{grid-template-columns:36px minmax(0,1fr) 66px 30px 74px 104px 26px;grid-template-areas:"move desc ze ki rate total del"}
 .df-material{grid-template-columns:36px minmax(0,1fr) 56px 80px 62px 86px 56px 98px 26px;grid-template-areas:"move desc qty ek marge price ze total del"}
 .df-ze-hint{font-size:11.5px;font-weight:600;color:var(--label2);text-align:right;overflow-wrap:anywhere;padding:0 34px 6px 0;margin-top:-2px;font-variant-numeric:tabular-nums}
+.df-ze-btn{background:none;border:none;padding:4px 0 4px 6px;font:inherit;color:var(--accent-text);cursor:pointer}
+.df-ze-btn:hover{color:var(--accent-hover)}
+.df-ze-btn:focus-visible{outline:none;border-radius:var(--radius-sm);box-shadow:0 0 0 3px var(--ring)}
+@media(pointer:coarse){.df-ze-btn{min-height:44px}}
 .df-bean{grid-template-columns:22px minmax(0,1fr) 26px}
 .df-cols{font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:0.07em;color:var(--label3);padding-bottom:6px}
 .df-cols .r{text-align:right}

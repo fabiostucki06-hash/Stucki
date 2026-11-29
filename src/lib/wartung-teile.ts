@@ -40,7 +40,7 @@ function mitInspektionZe(zeilen: Position[], text: string, ze: number): Position
   if (i < 0) return zeilen;
   return zeilen.map((p, j) => {
     if (j !== i || p.typ !== 'arbeit') return p;
-    const { zeKI, zeHint, ...a } = p;
+    const { zeManuell, zeHint, ...a } = p;
     return { ...a, ze: String(ze), preis: zeBetrag(ze).toFixed(2) };
   });
 }
@@ -129,7 +129,7 @@ function alsTeil(p: Position, text: string): TeilPosition {
     const { bestellt, wartung, ...m } = p as MaterialPosition;
     return m;
   }
-  const { wartung, zeLoading, ...a } = p as ArbeitPosition;
+  const { wartung, ...a } = p as ArbeitPosition;
   return a.beschreibung.trim() === text.trim() ? { ...a, beschreibung: '', autoText: true } : a;
 }
 

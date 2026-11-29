@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { FormCard, FormBar, SaveStatus, SummaryRow, VehicleSelect, PositionenEditor, arrayMove, fCHF, type ArbeitRow, type MaterialRow } from '../ui/DocForm';
-import { computeRechnungTotals, KLEINTEIL_BETRAG, KLEINTEIL_LABEL, rechnungArt } from '../../lib/rechnung-totals';
+import { computeRechnungTotals, KLEINTEIL_BETRAG, KLEINTEIL_LABEL, rechnungArt, rechnungDocName } from '../../lib/rechnung-totals';
 import { useDokNummer } from '../../hooks/useDokNummer';
 import { offerteNr } from '../../lib/offerte-docs';
 import DatumInput from '../ui/DatumInput';
@@ -11,7 +11,7 @@ import { ohneAltenFehler, zeAutomatisch } from '../../lib/ze-memory';
 import { setMaterialFeld } from '../../lib/marge';
 import { festpreisSummen } from '../../lib/sonderpositionen';
 import { useAutoSave } from '../../hooks/useAutoSave';
-import { useZeSuche } from '../../hooks/useZeSuche';
+import { useZeSpeicher } from '../../hooks/useZeSpeicher';
 import { useApp } from '../../context/AppContext';
 import { SFChevron } from '../Icons';
 import { echteBeanstandungen, formatDateCH, materialZuerst } from '../../lib/utils';
@@ -42,8 +42,8 @@ const KATEGORIE_OPTS: [RechnungKategorie, string][] = [
   ['service',    'Service'],
 ];
 
-const newArbeit   = (): ArbeitRow   => ({ typ: 'arbeit',   beschreibung: '', ze: '', stundenansatz: '80', preis: '', zeKI: false, zeLoading: false, zeHint: '' });
-/* zeLoading is row-only UI state and must never reach the rechnungen jsonb payload,
+const newArbeit   = (): ArbeitRow   => ({ typ: 'arbeit',   beschreibung: '', ze: '', stundenansatz: '80', preis: '', zeHint: '' });
+/* Row-only UI state (zeAuto, zeMeldung) must never reach the rechnungen jsonb payload,
    so the persisted shape is spelled out instead of spreading the whole row. */
 const toArbeitPosition = (p: ArbeitRow): ArbeitPosition => ({
   typ: 'arbeit',
@@ -51,7 +51,7 @@ const toArbeitPosition = (p: ArbeitRow): ArbeitPosition => ({
   ze: p.ze,
   stundenansatz: p.stundenansatz,
   preis: p.preis,
-  zeKI: p.zeKI,
+  zeManuell: p.zeManuell || undefined,
   zeHint: p.zeHint,
 });
 const newMaterial = (): MaterialRow => ({ typ: 'material', beschreibung: '', menge: '1', stueckpreis: '', preis: '' });
@@ -73,7 +73,7 @@ export default function RechnungForm({ customers, orders, offerten, onSave, onDo
   const [titel,        setTitel]        = useState(initial?.titel ?? '');
   const [arbeit,       setArbeit]       = useState<ArbeitRow[]>(() => {
     const ap = (initial?.positionen ?? []).filter((p): p is ArbeitPosition => p.typ === 'arbeit');
-    return ap.length ? ap.map((p) => ({ ...p, zeLoading: false, zeHint: ohneAltenFehler(p.zeHint) })) : [newArbeit()];
+    return ap.length ? ap.map((p) => ({ ...p, zeHint: ohneAltenFehler(p.zeHint) })) : [newArbeit()];
   });
   const [material,     setMaterial]     = useState<MaterialRow[]>(() => {
     const mp = (initial?.positionen ?? []).filter((p): p is MaterialPosition => p.typ === 'material');
@@ -98,14 +98,18 @@ export default function RechnungForm({ customers, orders, offerten, onSave, onDo
   const vidGeprueft = useRef(vid);
   useEffect(() => {
     if (vidGeprueft.current === vid) return;
+    // ZE typed for another vehicle stay on the line but aren't stored for this one.
+    const gewechselt = !!vidGeprueft.current;
     vidGeprueft.current = vid;
-    setArbeit((a) => a.map((p) => {
+    const fuerDieses = <R extends { zeManuell?: boolean }>(p: R): R => (gewechselt && p.zeManuell ? { ...p, zeManuell: undefined } : p);
+    setArbeit((a) => a.map((alt) => {
+      const p = fuerDieses(alt);
       const q = zeAutomatisch(p, 'arbeit', zeEintraege, selectedVehicle);
-      if (q === p) return p.zeMeldung && !p.zeLoading ? { ...p, zeMeldung: undefined } : p;
+      if (q === p) return p.zeMeldung ? { ...p, zeMeldung: undefined } : p;
       const ze = parseFloat(q.ze) || 0;
       return { ...q, zeMeldung: undefined, preis: ze ? zeBetrag(ze).toFixed(2) : '' };
     }));
-    setMaterial((m) => m.map((p) => (p.art ? p : zeAutomatisch(p, 'material', zeEintraege, selectedVehicle))));
+    setMaterial((m) => m.map((p) => (p.art ? p : zeAutomatisch(fuerDieses(p), 'material', zeEintraege, selectedVehicle))));
   }, [vid]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const sortedAuftraege = [...orders].sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
@@ -124,7 +128,7 @@ export default function RechnungForm({ customers, orders, offerten, onSave, onDo
       .filter((p): p is ArbeitPosition => p.typ === 'arbeit')
       .map((p) => {
         const ze = parseFloat(p.ze) || 0;
-        return { ...p, preis: ze ? zeBetrag(ze).toFixed(2) : '', zeLoading: false, zeHint: ohneAltenFehler(p.zeHint) };
+        return { ...p, preis: ze ? zeBetrag(ze).toFixed(2) : '', zeHint: ohneAltenFehler(p.zeHint) };
       });
     const materialRows: MaterialRow[] = positions
       .filter((p): p is MaterialPosition => p.typ === 'material')
@@ -159,7 +163,7 @@ export default function RechnungForm({ customers, orders, offerten, onSave, onDo
       .filter((p): p is ArbeitPosition => p.typ === 'arbeit')
       .map((p) => {
         const ze = parseFloat(p.ze) || 0;
-        return { ...p, preis: ze ? zeBetrag(ze).toFixed(2) : '', zeLoading: false, zeHint: ohneAltenFehler(p.zeHint) };
+        return { ...p, preis: ze ? zeBetrag(ze).toFixed(2) : '', zeHint: ohneAltenFehler(p.zeHint) };
       });
     const materialRows: MaterialRow[] = positions
       .filter((p): p is MaterialPosition => p.typ === 'material')
@@ -178,12 +182,14 @@ export default function RechnungForm({ customers, orders, offerten, onSave, onDo
     if (k === 'beschreibung' || k === 'ze') n[i].zeMeldung = undefined;
     // The ZE stored for this task and vehicle (lib/ze-memory); never a guess, and a ZE typed by hand stays.
     if (k === 'beschreibung') n[i] = zeAutomatisch(n[i], 'arbeit', zeEintraege, selectedVehicle);
-    if (k === 'ze') { n[i].zeKI = false; n[i].zeHint = ''; n[i].zeAuto = false; }
+    if (k === 'ze') { n[i].zeManuell = parseFloat(v) > 0 || undefined; n[i].zeHint = ''; n[i].zeAuto = false; }
     const ze = parseFloat(k === 'ze' ? v : n[i].ze) || 0;
     n[i].preis = ze ? zeBetrag(ze).toFixed(2) : '';
     return n;
   });
-  const kiZE = useZeSuche(arbeit, setArbeit, selectedVehicle);
+  const zeSpeicher = useZeSpeicher(arbeit, setArbeit, selectedVehicle, {
+    art: 'rechnung', id: saved?.id, nr: saved && `${rechnungDocName(saved)} #${saved.rechnungNumber}`,
+  });
 
   const addM = () => setMaterial((m) => [...m, newMaterial()]);
   const remM = (i: number) => setMaterial((m) => m.filter((_, j) => j !== i));
@@ -195,7 +201,7 @@ export default function RechnungForm({ customers, orders, offerten, onSave, onDo
   const updM = (i: number, k: string, v: string) => setMaterial((m) => {
     const n = [...m]; n[i] = setMaterialFeld(n[i], k, v);
     if (k === 'beschreibung' && !n[i].art) n[i] = zeAutomatisch(n[i], 'material', zeEintraege, selectedVehicle);
-    if (k === 'ze') n[i] = { ...n[i], zeAuto: false, zeHint: '' };
+    if (k === 'ze') n[i] = { ...n[i], zeManuell: parseFloat(v) > 0 || undefined, zeAuto: false, zeHint: '' };
     if (k === 'stueckpreis' || k === 'menge' || k === 'ze' || k === 'ek' || k === 'marge') n[i].preis = materialPreis(n[i]);
     return n;
   });
@@ -391,7 +397,7 @@ export default function RechnungForm({ customers, orders, offerten, onSave, onDo
       <FormCard title="Positionen">
         <PositionenEditor
           arbeit={arbeit} material={material}
-          onArbeitChange={updA} onArbeitAdd={addA} onArbeitRemove={remA} onKiZE={kiZE}
+          onArbeitChange={updA} onArbeitAdd={addA} onArbeitRemove={remA} zeSpeicher={zeSpeicher}
           onMaterialChange={updM} onMaterialAdd={addM} onMaterialRemove={remM} onMaterialInsert={insM}
           onArbeitMove={(f, t) => setArbeit((a) => arrayMove(a, f, t))} onMaterialMove={(f, t) => setMaterial((m) => arrayMove(m, f, t))}
         />

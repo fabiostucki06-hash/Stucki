@@ -213,6 +213,21 @@ export const db = {
     }
     return r.json().catch(() => null);
   },
+  /** Inserts the row unless its id exists already (then nothing is changed).
+      Resolves with whether it was inserted. */
+  async insertNew(table: string, obj: Record<string, unknown>, token: string): Promise<boolean> {
+    const r = await authedFetch(`${SUPA_URL}/rest/v1/${table}`, {
+      method: 'POST',
+      body: JSON.stringify(obj),
+    }, token, { Prefer: 'resolution=ignore-duplicates,return=representation' });
+    const body = await r.json().catch(() => null);
+    if (!r.ok) {
+      const e = (body ?? {}) as Record<string, string>;
+      console.error(`[Supabase] insertNew("${table}") HTTP ${r.status}:`, e);
+      throw new Error(e.message || e.hint || `HTTP ${r.status}`);
+    }
+    return Array.isArray(body) && body.length > 0;
+  },
   async delete(table: string, id: string, token: string) {
     const r = await authedFetch(`${SUPA_URL}/rest/v1/${table}?id=eq.${encodeURIComponent(id)}`, {
       method: 'DELETE',

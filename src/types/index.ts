@@ -192,10 +192,9 @@ export interface ArbeitPosition {
   ze: string;
   stundenansatz: string;
   preis: string;
-  /** The ZE come from a published source found with ✦ (`zeHint` names it), not
-      from the workshop: never learned (lib/ze-memory) until typed by hand. */
-  zeKI?: boolean;
-  zeLoading?: boolean;
+  /** The ZE were typed by hand on this line (for its vehicle): only such ZE are
+      stored for reuse (lib/ze-memory). Internal only. */
+  zeManuell?: boolean;
   zeHint?: string;
   /** Wartungsplan item (lib/wartung-teile teilKey) the line belongs to, in an
       Offerte made from the Wartungsplan. Internal only. */
@@ -215,6 +214,8 @@ export interface MaterialPosition {
   preis: string;
   /** Working time billed with the part, in ZE (100 ZE = 60 min). */
   ze?: string;
+  /** See ArbeitPosition.zeManuell. */
+  zeManuell?: boolean;
   /** CHF per 100 ZE for `ze`; STD_SATZ when unset. */
   stundenansatz?: string;
   /** Shop page the part was sourced from (e.g. Autodoc). Internal reference only — never printed on customer documents. */
@@ -323,19 +324,24 @@ export interface ZeFahrzeug {
   marke: string;
   modell: string;
   motorcode?: string;
+  /** Engine text ("1.6 dit"); compared only when neither side has an engine code. */
+  motor?: string;
   /** Year of the 1. Inverkehrsetzung. */
   jahr?: number;
+  /** 1. Inverkehrsetzung as entered (ISO date); kept for reference. */
+  erstzulassung?: string;
   getriebe?: Getriebe;
   antrieb?: Antrieb;
   achsantrieb?: Achsantrieb;
-  /** VIN of the vehicle it was last entered for (17 characters). */
+  steuertrieb?: Steuertrieb;
+  /** VIN of the vehicle it was entered for (17 characters). */
   vin?: string;
 }
 
 /** A ZE entered by the workshop for a task on a vehicle configuration (table
     `ze_memory`, lib/ze-memory), offered again for the same task and vehicle. */
 export interface ZeEintrag {
-  /** `ze|<typ>|<task>|<marke>|<modell>|<motorcode>|<jahr>|<getriebe>|<antrieb>|<achsantrieb>`. */
+  /** `ze|<typ>|<task>|<marke>|<modell>|<engine>|<jahr>|<getriebe>|<antrieb>|<achsantrieb>|<steuertrieb>` (lib/ze-memory zeId). */
   id: string;
   typ: 'arbeit' | 'material';
   /** Normalized description (lib/ze-memory normTask). */

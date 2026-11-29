@@ -13,13 +13,14 @@ import { useSettings } from '../../hooks/useSettings';
 import { neueVersandPosition, pauschalePosition, positionsArt } from '../../lib/sonderpositionen';
 import { anstehendeServices, fahrzeugChips, fahrzeugLabel } from '../../lib/vehicles';
 import { useApp } from '../../context/AppContext';
+import type { ZeSpeicher } from '../../hooks/useZeSpeicher';
 
 /* Shared building blocks for the Offerte / Rechnung / Auftrag creation forms
    (styles: `.df-*` in globals.css). */
 
 /** `zeAuto`: the ZE was filled in from a stored entry (lib/ze-memory); `zeMeldung`:
-    what the ✦ search did (hooks/useZeSuche). UI only, never stored. */
-export type ArbeitRow   = ArbeitPosition & { zeLoading: boolean; zeHint: string; zeAuto?: boolean; zeMeldung?: string };
+    answer of the ✦ button (hooks/useZeSpeicher). UI only, never stored. */
+export type ArbeitRow   = ArbeitPosition & { zeHint: string; zeAuto?: boolean; zeMeldung?: string };
 export type MaterialRow = MaterialPosition & { zeAuto?: boolean; zeHint?: string };
 
 export const fCHF = (n: number) => 'CHF ' + n.toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g, "'");
@@ -203,7 +204,8 @@ interface PositionenEditorProps {
   onArbeitChange: (i: number, key: string, value: string) => void;
   onArbeitAdd: () => void;
   onArbeitRemove: (i: number) => void;
-  onKiZE: (i: number) => void;
+  /** Stored ZE: the ✦ button and what is (not) stored for a line. */
+  zeSpeicher: ZeSpeicher;
   onMaterialChange: (i: number, key: string, value: string) => void;
   onMaterialAdd: () => void;
   onMaterialRemove: (i: number) => void;
@@ -224,7 +226,7 @@ const zeSumme = (rows: { ze: string }[]) => rows.reduce((s, p) => s + (parseFloa
 
 export function PositionenEditor({
   arbeit, material,
-  onArbeitChange, onArbeitAdd, onArbeitRemove, onKiZE,
+  onArbeitChange, onArbeitAdd, onArbeitRemove, zeSpeicher,
   onMaterialChange, onMaterialAdd, onMaterialRemove, onMaterialInsert, ohneZe,
   onArbeitMove, onMaterialMove, wartung,
 }: PositionenEditorProps) {
@@ -333,8 +335,6 @@ export function PositionenEditor({
     arbeit: arbeit.map((_, i) => i),
     pauschale: pauschalZeilen.map(({ i }) => i),
   };
-  // The ✦ search writes its result back by row index, so Arbeit stays put meanwhile.
-  const arbeitBusy = arbeit.some((p) => p.zeLoading);
   const moveFn = (g: MoveGroup) => (g === 'arbeit' ? onArbeitMove : onMaterialMove);
   const [drag, setDrag] = useState<DragState | null>(null);
   // After an up / down move the focus follows the row to its new place.
@@ -414,6 +414,17 @@ export function PositionenEditor({
           type="button" className="df-move-btn df-move-down" onClick={() => moveBy(group, idx, 1)}
           disabled={disabled || pos === order.length - 1} aria-label="Position nach unten verschieben" title="Nach unten"
         ><SFChevronUp down /></button>
+      </div>
+    );
+  }
+
+  /** ZE that differ from the stored ones, or aren't stored yet: says so and
+      offers to store them (plain render function like moveCell). */
+  function zeStatus(pos: ArbeitRow | MaterialRow) {
+    const s = zeSpeicher.status(pos);
+    return s && (
+      <div className="df-ze-hint">
+        {s.text} <button type="button" className="df-ze-btn" onClick={() => zeSpeicher.speichern(pos)}>{s.aktion}</button>
       </div>
     );
   }
@@ -524,6 +535,7 @@ export function PositionenEditor({
             {pos.zeAuto && pos.zeHint && <><br />{pos.zeHint}</>}
           </div>
         )}
+        {!fest && !ohneZe && zeStatus(pos)}
         </Fragment>
         );
       })}
@@ -545,7 +557,7 @@ export function PositionenEditor({
       {arbeit.map((pos, i) => { const row = rowProps('arbeit', i); return (
         <Fragment key={i}>
         <div {...row.data} className={`df-line df-arbeit${row.cls}`} onKeyDown={(e) => onEnterNextRow(e, i === arbeit.length - 1, addArbeit)}>
-          {moveCell('arbeit', i, arbeitBusy)}
+          {moveCell('arbeit', i)}
           <div className="df-c-desc df-desc">
             <input
               className="df-inp" data-df-desc="arbeit"
@@ -558,17 +570,16 @@ export function PositionenEditor({
             <span className="df-cell-lbl">ZE</span>
             <input
               className="df-inp num" type="number" inputMode="decimal" min={0}
-              style={{ color: pos.zeKI ? 'var(--teal)' : undefined, fontWeight: pos.zeKI ? 700 : undefined }}
               value={pos.ze} onChange={(e) => onArbeitChange(i, 'ze', e.target.value)}
               placeholder="—" title={pos.zeHint || undefined} aria-label="Zeiteinheiten"
             />
           </label>
           <button
-            type="button" className={`mf-pos-ki df-c-ki${pos.zeKI ? ' ki-active' : ''}`}
-            onClick={() => onKiZE(i)} disabled={pos.zeLoading || !pos.beschreibung.trim()}
-            title="ZE suchen: gespeicherte, sonst belegte Arbeitszeit" aria-label="ZE suchen"
+            type="button" className="mf-pos-ki df-c-ki"
+            onClick={() => zeSpeicher.suchen(i)} disabled={!pos.beschreibung.trim()}
+            title="Gespeicherte ZE für dieses Fahrzeug übernehmen" aria-label="Gespeicherte ZE übernehmen"
           >
-            {pos.zeLoading ? <Spinner size={10} /> : '✦'}
+            ✦
           </button>
           <span className="df-cell df-c-rate df-ze-min" title="100 ZE = 60 Min.">{parseFloat(pos.ze) > 0 ? `${Math.round(zeMinuten(parseFloat(pos.ze)))} Min.` : ''}</span>
           {/* Arbeit has no own price: its ZE count towards Arbeit Total. */}
@@ -576,11 +587,12 @@ export function PositionenEditor({
           {/* Every labor row can be removed, the last one too: the list may be empty ("+ Arbeit" adds one). */}
           <button
             type="button" className="mf-pos-del df-c-del" onClick={() => onArbeitRemove(i)}
-            disabled={arbeitBusy} aria-label="Arbeit entfernen" title="Arbeit entfernen"
+            aria-label="Arbeit entfernen" title="Arbeit entfernen"
           ><SFXmark /></button>
         </div>
-        {(pos.zeAuto || pos.zeKI) && pos.zeHint && <div className="df-ze-hint">{pos.zeHint}</div>}
+        {pos.zeAuto && pos.zeHint && <div className="df-ze-hint">{pos.zeHint}</div>}
         <div role="status">{pos.zeMeldung && <div className="df-ze-hint">{pos.zeMeldung}</div>}</div>
+        {zeStatus(pos)}
         </Fragment>
       ); })}
       {pauschalZeilen.map(({ pos, i }) => { const row = rowProps('pauschale', i); return (

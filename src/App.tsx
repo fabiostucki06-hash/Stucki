@@ -50,7 +50,7 @@ import RechnungDetail from './components/rechnungen/RechnungDetail';
 
 import type { MaterialPosition, Customer, Order, Offerte, Position, Rechnung, ServiceItem, TabId, Vehicle } from './types';
 import { wartungsOfferte } from './lib/wartung-teile';
-import { mitGelernterArbeitZe } from './lib/ze-memory';
+import { mitGelernterArbeitZe, zeFuer } from './lib/ze-memory';
 
 export default function App() {
   const {
@@ -62,7 +62,7 @@ export default function App() {
     addOrder, updateOrder, deleteOrder,
     addOfferte, updateOfferte, deleteOfferte,
     addRechnung, updateRechnung, deleteRechnung,
-    addMaterial, docKunde, wartungTeile, zeEintraege,
+    addMaterial, docKunde, docVehicle, wartungTeile, zeEintraege,
   } = useApp();
 
   const updateAvailable = useVersionCheck();
@@ -566,7 +566,9 @@ export default function App() {
   async function handleAddImportedPartToOfferte(offerteId: string, position: MaterialPosition) {
     const off = offerten.find((o) => o.id === offerteId);
     if (!off) return;
-    const positionen = [...(off.positionen ?? []), position];
+    // ZE stored for this part and vehicle, if any (a Materialofferte carries none).
+    const ze = !position.art && !position.ze && off.art !== 'material' ? zeFuer(zeEintraege, 'material', position.beschreibung, docVehicle(off))?.ze : undefined;
+    const positionen = [...(off.positionen ?? []), ze ? { ...position, ze } : position];
     const t = sumPositions(positionen);
     await updateOfferte({ ...off, positionen, totalArbeit: t.totalArbeit.toFixed(2), totalMaterial: t.totalMaterial.toFixed(2), totalBetrag: t.total.toFixed(2), totalZE: t.totalZE });
     // A converted foreign price says so, so the user can sanity-check the EK.

@@ -9,7 +9,7 @@ import { hoechsteRechnungNr, rechnungArt, rechnungDocName } from '../lib/rechnun
 import { hatFahrzeugDaten, kundeMitFahrzeug, legacyFahrzeug, sortiereFahrzeuge, splitFahrzeug } from '../lib/vehicles';
 import { inspektionWieOel, mitWartungsplan, profilSignatur } from '../lib/wartung';
 import { ohneInspektionIntervall, teileAusOfferte, teilKey } from '../lib/wartung-teile';
-import { zeLernen, type ZeQuelle } from '../lib/ze-memory';
+import { zeErsetzen, zeLernen, type ZeQuelle } from '../lib/ze-memory';
 import type { Customer, FahrzeugFelder, Order, Offerte, Rechnung, RechnungArt, MaterialCatalogItem, SyncStatus, Vehicle, WartungSpec, WartungTeile, ZeEintrag, Position } from '../types';
 
 /** Anything that belongs to a customer's vehicle: Auftrag, Offerte, Rechnung. */
@@ -37,9 +37,12 @@ interface AppContextValue {
   /** Stores (or with `null` removes) the parts of one vehicle's Wartungsplan
       item, entered directly in the Wartungsplan. Rejects when the write failed. */
   wartungTeileSetzen: (id: string, t: WartungTeile | null) => Promise<void>;
-  /** ZE entered for a task on a vehicle configuration (lib/ze-memory); learned
-      automatically whenever an Offerte, Rechnung or the Wartungsplan is saved. */
+  /** ZE entered for a task on a vehicle configuration (lib/ze-memory): those
+      typed by hand are stored when an Offerte, Rechnung or the Wartungsplan is
+      saved; the first value stays. */
   zeEintraege: ZeEintrag[];
+  /** Stores a line's ZE the user explicitly confirmed, replacing the stored value if there is one. */
+  zeBestaetigen: (p: Position, v: Vehicle, quelle: ZeQuelle) => Promise<void>;
   orders: Order[];
   offerten: Offerte[];
   rechnungen: Rechnung[];
@@ -107,6 +110,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [zeEintraege, setZeEintraege] = useState<ZeEintrag[]>([]);
   const zeRef = useRef<ZeEintrag[]>([]);
   zeRef.current = zeEintraege;
+  const zeKette = useRef<Promise<void>>(Promise.resolve());
   const zeFehlerGemeldet = useRef(false);
   const zeTabelleFehlt = useRef(false);
   const [orders, setOrders] = useState<Order[]>([]);
@@ -307,7 +311,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     // The Inspektion's ZE set in the Wartungsplan: offered for the same vehicle configuration.
     const inspektion: Position[] = (v.service ?? [])
       .filter((it) => teilKey(it) === 'inspektion' && it.arbeitZe)
-      .map((it) => ({ typ: 'arbeit', beschreibung: it.name, ze: it.arbeitZe!, stundenansatz: '', preis: '' }));
+      .map((it) => ({ typ: 'arbeit', beschreibung: it.name, ze: it.arbeitZe!, zeManuell: true, stundenansatz: '', preis: '' }));
     void zeMerken(inspektion, v, { art: 'wartungsplan' });
   }
 
@@ -441,36 +445,57 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }
   }
 
-  /** Learns the ZE entered in a document's lines for its vehicle. A Materialofferte carries no ZE. */
+  /** Stores the ZE typed by hand in a document's lines for its vehicle. A Materialofferte carries no ZE. */
   function zeAusDokument(d: Offerte | Rechnung, art: 'offerte' | 'rechnung') {
     if ((d as Offerte).art === 'material' || !d.positionen?.length) return;
     const nr = art === 'offerte' ? `Offerte #${offerteNr(d as Offerte)}` : `${rechnungDocName(d as Rechnung)} #${(d as Rechnung).rechnungNumber}`;
     return zeMerken(d.positionen, docVehicle(d), { art, id: d.id, nr });
   }
 
-  /** Stores new / changed ZE entries (lib/ze-memory). The document itself is
-      saved already: a failure is reported once and retried with the next save. */
-  async function zeMerken(positionen: Position[], v: Vehicle | undefined, quelle: ZeQuelle) {
-    const neu = zeLernen(positionen, v, zeRef.current, quelle, userEmail ?? undefined);
-    if (!neu.length || !token || zeTabelleFehlt.current) return;
-    const vorher = zeRef.current;
-    zeRef.current = [...vorher.filter((e) => !neu.some((n) => n.id === e.id)), ...neu];
-    setZeEintraege(zeRef.current);
-    try {
-      for (const e of neu) await db.upsert('ze_memory', { id: e.id, data: e, updated_at: e.updatedAt }, token);
-    } catch (e) {
-      zeRef.current = vorher;
-      setZeEintraege(vorher);
-      // Table not created yet (migration 20261128100000): ZE stay unlearned, no error per save.
-      if (/ze_memory|schema cache|PGRST205|42P01/i.test(String(e))) {
-        console.warn('[Supabase] table ze_memory missing – ZE are not learned until the migration is applied.');
-        zeTabelleFehlt.current = true;
+  const zeMerken = (positionen: Position[], v: Vehicle | undefined, quelle: ZeQuelle) =>
+    zeSpeichern((alle) => zeLernen(positionen, v, alle, quelle, userEmail ?? undefined));
+
+  const zeBestaetigen = (p: Position, v: Vehicle, quelle: ZeQuelle) => zeSpeichern((alle) => {
+    const e = zeErsetzen(p, v, alle, quelle, userEmail ?? undefined);
+    return e ? [e] : [];
+  }, true);
+
+  /** Stores new / changed ZE entries (lib/ze-memory), one call after another,
+      each based on the entries the previous one left. A new entry never
+      replaces one another device stored meanwhile, unless `ersetzen`. The
+      document itself is saved already: a failure is reported once (always for
+      an explicit action) and retried with the next save. */
+  function zeSpeichern(berechnen: (alle: ZeEintrag[]) => ZeEintrag[], ersetzen = false): Promise<void> {
+    const setzen = (alle: ZeEintrag[]) => { zeRef.current = alle; setZeEintraege(alle); };
+    zeKette.current = zeKette.current.then(async () => {
+      if (!token || zeTabelleFehlt.current) {
+        if (ersetzen) showToast('ZE konnten nicht gespeichert werden', 'error');
         return;
       }
-      console.error('[Supabase] ze_memory:', e);
-      if (!zeFehlerGemeldet.current) showToast('ZE für spätere Offerten nicht gespeichert', 'error');
-      zeFehlerGemeldet.current = true;
-    }
+      for (const e of berechnen(zeRef.current)) {
+        const alt = zeRef.current.find((x) => x.id === e.id);
+        const ohne = () => zeRef.current.filter((x) => x.id !== e.id);
+        setzen([...ohne(), e]);
+        const row = { id: e.id, data: e, updated_at: e.updatedAt };
+        try {
+          if (alt || ersetzen) await db.upsert('ze_memory', row, token);
+          // Stored by another device first: that value stays and arrives with the next sync.
+          else if (!(await db.insertNew('ze_memory', row, token))) setzen(ohne());
+        } catch (err) {
+          setzen(alt ? [...ohne(), alt] : ohne());
+          // Table not created yet (migration 20261128100000): ZE stay unlearned, no error per save.
+          if (/ze_memory|schema cache|PGRST205|42P01/i.test(String(err))) {
+            console.warn('[Supabase] table ze_memory missing – ZE are not stored until the migration is applied.');
+            zeTabelleFehlt.current = true;
+          } else console.error('[Supabase] ze_memory:', err);
+          if (ersetzen || (!zeTabelleFehlt.current && !zeFehlerGemeldet.current)) showToast('ZE für spätere Offerten nicht gespeichert', 'error');
+          if (!zeTabelleFehlt.current) zeFehlerGemeldet.current = true;
+          return;
+        }
+      }
+      if (ersetzen) showToast('ZE gespeichert', 'success');
+    });
+    return zeKette.current;
   }
 
   async function wartungTeileSetzen(id: string, t: WartungTeile | null) {
@@ -490,7 +515,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       throw e;
     }
     // Material with its ZE entered on the vehicle: offered for the same configuration.
-    if (t) void zeMerken(t.positionen.filter((p) => p.typ === 'material'), vehicles.find((x) => x.id === t.vehicleId), { art: 'wartungsplan' });
+    if (t) void zeMerken(t.positionen.filter((p) => p.typ === 'material').map((p) => ({ ...p, zeManuell: true })), vehicles.find((x) => x.id === t.vehicleId), { art: 'wartungsplan' });
   }
 
   async function deleteOfferte(id: string) {
@@ -543,7 +568,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }
 
   return (
-    <AppContext.Provider value={{ customers, vehicles, vehiclesOf, docVehicle, docKunde, addVehicle, updateVehicle, deleteVehicle, wartungSpecs, saveWartungSpec, wartungTeile, wartungTeileSetzen, zeEintraege, orders, offerten, rechnungen, naechsteNummer, loading, syncStatus, token, userEmail, authChecked, sessionExpired, updateToken, addCustomer, updateCustomer, deleteCustomer, addOrder, updateOrder, deleteOrder, addOfferte, updateOfferte, deleteOfferte, addRechnung, updateRechnung, deleteRechnung, addMaterial, handleLogin, handleLogout }}>
+    <AppContext.Provider value={{ customers, vehicles, vehiclesOf, docVehicle, docKunde, addVehicle, updateVehicle, deleteVehicle, wartungSpecs, saveWartungSpec, wartungTeile, wartungTeileSetzen, zeEintraege, zeBestaetigen, orders, offerten, rechnungen, naechsteNummer, loading, syncStatus, token, userEmail, authChecked, sessionExpired, updateToken, addCustomer, updateCustomer, deleteCustomer, addOrder, updateOrder, deleteOrder, addOfferte, updateOfferte, deleteOfferte, addRechnung, updateRechnung, deleteRechnung, addMaterial, handleLogin, handleLogout }}>
       {children}
     </AppContext.Provider>
   );
