@@ -187,7 +187,7 @@ export default function RechnungForm({ customers, orders, offerten, onSave, onDo
     n[i].preis = ze ? zeBetrag(ze).toFixed(2) : '';
     return n;
   });
-  const zeSpeicher = useZeSpeicher(arbeit, setArbeit, selectedVehicle, {
+  const zeSpeicher = useZeSpeicher(arbeit, setArbeit, setMaterial, selectedVehicle, {
     art: 'rechnung', id: saved?.id, nr: saved && `${rechnungDocName(saved)} #${saved.rechnungNumber}`,
   });
 

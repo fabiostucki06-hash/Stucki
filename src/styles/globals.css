@@ -826,7 +826,13 @@ button{touch-action:manipulation;-webkit-font-smoothing:antialiased;font-family:
 .df-ze-btn{background:none;border:none;padding:4px 0 4px 6px;font:inherit;color:var(--accent-text);cursor:pointer}
 .df-ze-btn:hover{color:var(--accent-hover)}
 .df-ze-btn:focus-visible{outline:none;border-radius:var(--radius-sm);box-shadow:0 0 0 3px var(--ring)}
-@media(pointer:coarse){.df-ze-btn{min-height:44px}}
+.df-ze-wahl{display:flex;flex-wrap:wrap;justify-content:flex-end;align-items:center;gap:6px;margin-top:0}
+.df-ze-chip{max-width:100%;background:var(--surface-2);border:none;border-radius:var(--radius-sm);padding:6px 10px;font:inherit;text-align:left;overflow-wrap:anywhere;color:var(--label2);cursor:pointer}
+.df-ze-chip b{font-weight:600;color:var(--label);white-space:nowrap}
+.df-ze-chip:hover{background:var(--surface-hover)}
+.df-ze-chip:active{transform:scale(0.98)}
+.df-ze-chip:focus-visible{outline:none;box-shadow:0 0 0 3px var(--ring)}
+@media(pointer:coarse){.df-ze-btn,.df-ze-chip{min-height:44px}}
 .df-bean{grid-template-columns:22px minmax(0,1fr) 26px}
 .df-cols{font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:0.07em;color:var(--label3);padding-bottom:6px}
 .df-cols .r{text-align:right}

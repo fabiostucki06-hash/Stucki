@@ -132,7 +132,7 @@ export default function OfferteForm({ customers, onSave, onDone, initial, prefil
     n[i].preis = ze ? zeBetrag(ze).toFixed(2) : '';
     return n;
   });
-  const zeSpeicher = useZeSpeicher(arbeit, setArbeit, selectedVehicle, {
+  const zeSpeicher = useZeSpeicher(arbeit, setArbeit, setMaterial, selectedVehicle, {
     art: 'offerte', id: saved?.id, nr: saved && `Offerte #${offerteNr(saved)}`,
   });
 

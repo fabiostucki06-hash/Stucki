@@ -9,7 +9,7 @@ import { hoechsteRechnungNr, rechnungArt, rechnungDocName } from '../lib/rechnun
 import { hatFahrzeugDaten, kundeMitFahrzeug, legacyFahrzeug, sortiereFahrzeuge, splitFahrzeug } from '../lib/vehicles';
 import { inspektionWieOel, mitWartungsplan, profilSignatur } from '../lib/wartung';
 import { ohneInspektionIntervall, teileAusOfferte, teilKey } from '../lib/wartung-teile';
-import { zeErsetzen, zeLernen, type ZeQuelle } from '../lib/ze-memory';
+import { zeErsetzen, zeLernen, zeVariante, type ZeQuelle } from '../lib/ze-memory';
 import type { Customer, FahrzeugFelder, Order, Offerte, Rechnung, RechnungArt, MaterialCatalogItem, SyncStatus, Vehicle, WartungSpec, WartungTeile, ZeEintrag, Position } from '../types';
 
 /** Anything that belongs to a customer's vehicle: Auftrag, Offerte, Rechnung. */
@@ -43,6 +43,8 @@ interface AppContextValue {
   zeEintraege: ZeEintrag[];
   /** Stores a line's ZE the user explicitly confirmed, replacing the stored value if there is one. */
   zeBestaetigen: (p: Position, v: Vehicle, quelle: ZeQuelle) => Promise<void>;
+  /** Stores a line's wording as a variant of the entry the user picked for it. */
+  zeVarianteMerken: (p: Position, ziel: ZeEintrag, v: Vehicle, quelle: ZeQuelle) => Promise<void>;
   orders: Order[];
   offerten: Offerte[];
   rechnungen: Rechnung[];
@@ -460,6 +462,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
     return e ? [e] : [];
   }, true);
 
+  const zeVarianteMerken = (p: Position, ziel: ZeEintrag, v: Vehicle, quelle: ZeQuelle) => zeSpeichern((alle) => {
+    const e = zeVariante(p, ziel, v, alle, quelle, userEmail ?? undefined);
+    return e ? [e] : [];
+  });
+
   /** Stores new / changed ZE entries (lib/ze-memory), one call after another,
       each based on the entries the previous one left. A new entry never
       replaces one another device stored meanwhile, unless `ersetzen`. The
@@ -568,7 +575,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }
 
   return (
-    <AppContext.Provider value={{ customers, vehicles, vehiclesOf, docVehicle, docKunde, addVehicle, updateVehicle, deleteVehicle, wartungSpecs, saveWartungSpec, wartungTeile, wartungTeileSetzen, zeEintraege, zeBestaetigen, orders, offerten, rechnungen, naechsteNummer, loading, syncStatus, token, userEmail, authChecked, sessionExpired, updateToken, addCustomer, updateCustomer, deleteCustomer, addOrder, updateOrder, deleteOrder, addOfferte, updateOfferte, deleteOfferte, addRechnung, updateRechnung, deleteRechnung, addMaterial, handleLogin, handleLogout }}>
+    <AppContext.Provider value={{ customers, vehicles, vehiclesOf, docVehicle, docKunde, addVehicle, updateVehicle, deleteVehicle, wartungSpecs, saveWartungSpec, wartungTeile, wartungTeileSetzen, zeEintraege, zeBestaetigen, zeVarianteMerken, orders, offerten, rechnungen, naechsteNummer, loading, syncStatus, token, userEmail, authChecked, sessionExpired, updateToken, addCustomer, updateCustomer, deleteCustomer, addOrder, updateOrder, deleteOrder, addOfferte, updateOfferte, deleteOfferte, addRechnung, updateRechnung, deleteRechnung, addMaterial, handleLogin, handleLogout }}>
       {children}
     </AppContext.Provider>
   );

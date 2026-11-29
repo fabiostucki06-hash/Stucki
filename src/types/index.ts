@@ -344,10 +344,18 @@ export interface ZeEintrag {
   /** `ze|<typ>|<task>|<marke>|<modell>|<engine>|<jahr>|<getriebe>|<antrieb>|<achsantrieb>|<steuertrieb>` (lib/ze-memory zeId). */
   id: string;
   typ: 'arbeit' | 'material';
-  /** Normalized description (lib/ze-memory normTask). */
+  /** Normalized description (lib/ze-task normTask); part of the id. */
   task: string;
-  /** Description as last entered. */
+  /** Description as entered. */
   beschreibung: string;
+  /** Canonical task ("kruemmer | ersetzen") and its words when it was stored
+      (lib/ze-task). For reference: matching reads `beschreibung`, so it always
+      uses the current synonyms. Missing on older entries. */
+  kanon?: string;
+  tokens?: string[];
+  /** This row is another wording of the entry with this id, whose ZE apply
+      (`ze` here is only the value when the row was stored). */
+  varianteVon?: string;
   ze: string;
   fz: ZeFahrzeug;
   vehicleId?: string;

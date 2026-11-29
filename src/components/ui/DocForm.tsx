@@ -429,6 +429,29 @@ export function PositionenEditor({
     );
   }
 
+  /** Items whose work is billed with the part: their Arbeit lines get no ZE offered. */
+  const zeImMaterial = new Set(material.filter((p) => p.wartung && parseFloat(p.ze ?? '') > 0).map((p) => p.wartung));
+
+  /** A line without ZE: stored entries for the same or similar work to pick
+      from (plain render function like moveCell). Nothing is filled in by itself. */
+  function zeAuswahl(pos: ArbeitRow | MaterialRow, i: number) {
+    if (pos.typ === 'arbeit' && pos.wartung && zeImMaterial.has(pos.wartung)) return null;
+    const eintraege = zeSpeicher.auswahl(pos);
+    return eintraege.length > 0 && (
+      <div className="df-ze-hint df-ze-wahl" role="group" aria-label="Gespeicherte ZE zur Auswahl">
+        <span>Für dieses Fahrzeug gespeichert:</span>
+        {eintraege.map((e) => (
+          <button
+            key={e.id} type="button" className="df-ze-chip" onClick={() => zeSpeicher.waehlen(pos, i, e)}
+            title={e.quelle?.nr} aria-label={`${parseFloat(e.ze)} ZE von «${e.beschreibung}» übernehmen`}
+          >
+            {e.beschreibung} <b>{parseFloat(e.ze)} ZE</b>
+          </button>
+        ))}
+      </div>
+    );
+  }
+
   /** Wartungsplan item of a line (plain render function like moveCell). */
   function wartungCell(value: string | undefined, onChange: (v: string) => void) {
     if (!wartung?.length) return null;
@@ -535,6 +558,7 @@ export function PositionenEditor({
             {pos.zeAuto && pos.zeHint && <><br />{pos.zeHint}</>}
           </div>
         )}
+        {!fest && !ohneZe && zeAuswahl(pos, i)}
         {!fest && !ohneZe && zeStatus(pos)}
         </Fragment>
         );
@@ -592,6 +616,7 @@ export function PositionenEditor({
         </div>
         {pos.zeAuto && pos.zeHint && <div className="df-ze-hint">{pos.zeHint}</div>}
         <div role="status">{pos.zeMeldung && <div className="df-ze-hint">{pos.zeMeldung}</div>}</div>
+        {zeAuswahl(pos, i)}
         {zeStatus(pos)}
         </Fragment>
       ); })}
