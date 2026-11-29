@@ -9,7 +9,7 @@ import { exportRechnungPDF } from '../../lib/pdf-rechnung';
 import { computeRechnungTotals, rechnungDocName, schlussReferenz, KLEINTEIL_BETRAG, KLEINTEIL_LABEL } from '../../lib/rechnung-totals';
 import { mitMaterialHinweis } from '../../lib/offerte-docs';
 import { festpreisSummen, positionsArt, positionsText } from '../../lib/sonderpositionen';
-import { berechneFaelligAm, fristTage, fristText, tageBisFaellig } from '../../lib/zahlungsfrist';
+import { berechneFaelligAm, erstelltAm, fristTage, fristText, tageBisFaellig, wirksamVersendetAm } from '../../lib/zahlungsfrist';
 import { formatDateCH, buildDocumentFilename, printWithFilename } from '../../lib/utils';
 import type { Customer, Rechnung, RechnungStatus, RechnungKategorie, Position } from '../../types';
 
@@ -100,6 +100,8 @@ export default function RechnungDetail({ rechnung: gespeichert, customer, onClos
 
   const sc = ST_META[rechnung.status] ?? ST_META.entwurf;
   const frist = fristTage(rechnung);
+  const erstellt = erstelltAm(rechnung);
+  const versendet = wirksamVersendetAm(rechnung);
   const faelligAm = berechneFaelligAm(rechnung);
   const resttage = tageBisFaellig(rechnung);
   const isOverdue = resttage !== undefined && resttage < 0;
@@ -151,12 +153,15 @@ export default function RechnungDetail({ rechnung: gespeichert, customer, onClos
         ))}
       </DocSummary>
 
-      {/* ── Versand & Zahlungsfrist: the term runs from the entered Versendedatum only ── */}
+      {/* ── Versand & Zahlungsfrist: the term runs from the Versendedatum, or the Erstelldatum while none is entered ── */}
       <div className="glass-panel rv-card">
         <div className="rv-row">
-          <label className="rv-label" htmlFor="rd-versendet">Versendedatum</label>
-          <DatumInput id="rd-versendet" className="cf-input rv-datum" value={rechnung.versendetAm} onCommit={(v) => speichern({ versendetAm: v })} />
-          <span className="rv-wert rv-print">{rechnung.versendetAm ? formatDateCH(rechnung.versendetAm) : '—'}</span>
+          <label className="rv-label" htmlFor="rd-versendet">
+            Versendedatum
+            {erstellt && <span className="rv-hinweis no-print">{rechnung.versendetAm ? `Leer = Erstelldatum (${formatDateCH(erstellt)})` : 'Wie Erstelldatum'}</span>}
+          </label>
+          <DatumInput id="rd-versendet" className="cf-input rv-datum" value={rechnung.versendetAm} standard={erstellt} onCommit={(v) => speichern({ versendetAm: v })} />
+          <span className="rv-wert rv-print">{versendet ? formatDateCH(versendet) : '—'}</span>
         </div>
         {frist != null && (
           <>
@@ -169,9 +174,7 @@ export default function RechnungDetail({ rechnung: gespeichert, customer, onClos
               {resttage !== undefined && (
                 <span className={`sp-badge no-print ${isOverdue ? 'sp-badge-red' : resttage === 0 ? 'sp-badge-orange' : 'sp-badge-accent'}`}>{fristText(resttage)}</span>
               )}
-              {faelligAm
-                ? <span className="rv-wert">{formatDateCH(faelligAm)}</span>
-                : <span className="rv-leer">Versendedatum fehlt</span>}
+              <span className="rv-wert">{faelligAm ? formatDateCH(faelligAm) : '—'}</span>
             </div>
           </>
         )}

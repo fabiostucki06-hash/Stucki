@@ -2,6 +2,7 @@ import { SFChevron } from '../Icons';
 import { exportRechnungPDF } from '../../lib/pdf-rechnung';
 import { formatDateCH } from '../../lib/utils';
 import { rechnungArt, rechnungDocName } from '../../lib/rechnung-totals';
+import { fristText, tageBisFaellig, wirksamVersendetAm } from '../../lib/zahlungsfrist';
 import type { Customer, Rechnung, RechnungArt, RechnungStatus } from '../../types';
 import { useApp } from '../../context/AppContext';
 
@@ -83,6 +84,8 @@ export default function RechnungenList({ rechnungen: all, customers, onRechnungC
               <div className="doc-table-head" aria-hidden="true"><span className="doc-row-title">Dokument</span><span className="doc-row-sub">Kunde</span><span className="doc-row-amount">Betrag</span></div>
               {grp.map((rec) => {
                 const c = customers.find((x) => x.id === rec.customerId);
+                const versendet = wirksamVersendetAm(rec);
+                const resttage = tageBisFaellig(rec);
                 return (
                   <div key={rec.id} className="list-row" tabIndex={0} onClick={() => onRechnungClick(rec)}>
                     <div className="doc-row-main" style={{ flex: 1 }}>
@@ -93,6 +96,11 @@ export default function RechnungenList({ rechnungen: all, customers, onRechnungC
                       {rec.totalBetrag && (
                         <div className="doc-row-amount" style={{ fontSize: 13, fontWeight: 600, color: 'var(--label)', fontVariantNumeric: 'tabular-nums', marginTop: 1 }}>
                           CHF {rec.totalBetrag}
+                        </div>
+                      )}
+                      {resttage !== undefined && (
+                        <div className="doc-row-extra" style={{ marginTop: 4 }}>
+                          <span className={`sp-badge ${resttage < 0 ? 'sp-badge-red' : resttage === 0 ? 'sp-badge-orange' : 'sp-badge-accent'}`}>{fristText(resttage)}</span>
                         </div>
                       )}
                     </div>
@@ -116,7 +124,7 @@ export default function RechnungenList({ rechnungen: all, customers, onRechnungC
                     </button>
                     <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 4, marginLeft: 4 }}>
                       <div style={{ fontSize: 12, color: 'var(--label3)' }}>
-                        {formatDateCH(rec.createdAt)}
+                        {versendet ? formatDateCH(versendet) : '—'}
                       </div>
                       <span style={{ color: 'var(--label3)' }}><SFChevron /></span>
                     </div>

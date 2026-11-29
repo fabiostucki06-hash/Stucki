@@ -4,7 +4,7 @@ import { computeRechnungTotals, KLEINTEIL_BETRAG, KLEINTEIL_LABEL, rechnungArt, 
 import { useDokNummer } from '../../hooks/useDokNummer';
 import { offerteNr } from '../../lib/offerte-docs';
 import DatumInput from '../ui/DatumInput';
-import { berechneFaelligAm, STANDARD_FRIST } from '../../lib/zahlungsfrist';
+import { berechneFaelligAm, erstelltAm, STANDARD_FRIST, wirksamVersendetAm } from '../../lib/zahlungsfrist';
 import NummerField, { parseNummer } from '../ui/NummerField';
 import { materialPreis, materialZeSumme, zeBetrag, zeMinuten } from '../../lib/ze';
 import { ohneAltenFehler, zeAutomatisch } from '../../lib/ze-memory';
@@ -84,9 +84,14 @@ export default function RechnungForm({ customers, orders, offerten, onSave, onDo
   const [kategorie,    setKategorie]    = useState<RechnungKategorie | ''>(initial?.kategorie ?? '');
   const [kleinteilManuell, setKleinteilManuell] = useState<boolean | null>(initial?.kleinteilManuell ?? null);
   const [zahlungsFrist, setZahlungsFrist] = useState(initial?.zahlungsFrist ?? '10');
-  // Entered by hand only; a new Rechnung starts without one.
+  // Stored only when entered by hand; until then the Erstelldatum counts, which
+  // for a Rechnung not saved yet is the day the form was opened.
   const [versendetAm,  setVersendetAm]  = useState<string | undefined>(initial?.versendetAm);
-  const faelligAm = berechneFaelligAm({ versendetAm, zahlungsFrist, zahlungsbedingung: initial?.zahlungsbedingung });
+  const [geoeffnet] = useState(() => new Date().toISOString());
+  const createdAt = saved?.createdAt ?? geoeffnet;
+  const erstellt = erstelltAm({ createdAt });
+  const versendet = wirksamVersendetAm({ versendetAm, createdAt });
+  const faelligAm = berechneFaelligAm({ versendetAm, createdAt, zahlungsFrist, zahlungsbedingung: initial?.zahlungsbedingung });
 
   const [detailsOffen, setDetailsOffen] = useState(false);
 
@@ -273,7 +278,7 @@ export default function RechnungForm({ customers, orders, offerten, onSave, onDo
   /* What the collapsed "Versand, Frist & Details" row shows */
   const kategorieLabel = KATEGORIE_OPTS.find(([k]) => k === kategorie)?.[1];
   const detailsText = [
-    versendetAm ? `Versendet ${formatDateCH(versendetAm)}` : '',
+    versendet ? `${versendetAm ? 'Versendet' : 'Erstellt'} ${formatDateCH(versendet)}` : '',
     faelligAm ? `Fällig ${formatDateCH(faelligAm)}` : zahlungsFrist ? `${zahlungsFrist} Tage` : '',
     kategorieLabel,
   ].filter(Boolean).join(' · ');
@@ -378,7 +383,7 @@ export default function RechnungForm({ customers, orders, offerten, onSave, onDo
             </div>
             <div className="cf-field df-details-versand">
               <label className="cf-label" htmlFor="rf-versendet">Versendedatum</label>
-              <DatumInput id="rf-versendet" value={versendetAm} onCommit={setVersendetAm} />
+              <DatumInput id="rf-versendet" value={versendetAm} standard={erstellt} onCommit={setVersendetAm} />
             </div>
             <div className="cf-field">
               <label className="cf-label" htmlFor="rf-frist">Frist (Tage)</label>
@@ -388,7 +393,13 @@ export default function RechnungForm({ customers, orders, offerten, onSave, onDo
               <span className="cf-label">Fällig am</span>
               <div className="df-details-wert">{faelligAm ? formatDateCH(faelligAm) : '—'}</div>
             </div>
-            {!versendetAm && <p className="df-details-hinweis">Die Frist läuft erst ab dem eingetragenen Versendedatum.</p>}
+            {erstellt && (
+              <p className="df-details-hinweis">
+                {versendetAm
+                  ? `Leeres Versendedatum = Erstelldatum (${formatDateCH(erstellt)}).`
+                  : 'Solange nichts geändert wird, gilt das Erstelldatum als Versendedatum.'}
+              </p>
+            )}
           </div>
         )}
       </FormCard>

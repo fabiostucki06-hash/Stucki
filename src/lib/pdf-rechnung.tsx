@@ -4,7 +4,7 @@ import { SwissQRBill } from 'swissqrbill/svg';
 import { computeRechnungTotals, rechnungDocName, schlussReferenz, KLEINTEIL_LABEL } from './rechnung-totals';
 import { ohneZeAnteil } from './ze';
 import { mitMaterialHinweis } from './offerte-docs';
-import { berechneFaelligAm, istDatum, STANDARD_FRIST } from './zahlungsfrist';
+import { berechneFaelligAm, STANDARD_FRIST, wirksamVersendetAm } from './zahlungsfrist';
 import { formatDateCH, buildDocumentFilename, materialZuerst } from './utils';
 import { getIban } from './settings';
 import { CO_NAME, CO_ADDR, CO_CITY, CO_PHONE, CO_LOC, CO_ZIP, CO_CITY_NAME, STD_SATZ } from './company';
@@ -14,7 +14,6 @@ import type { ArbeitPosition, Customer, MaterialPosition, Position, Rechnung } f
 
 const MIN_ROWS = 15;
 
-const todayCH = () => formatDateCH(new Date());
 const fN = (v?: string | number) => parseFloat(String(v ?? '0')) || 0;
 const chf = (n: number) => `CHF ${n.toFixed(2)}`;
 
@@ -291,15 +290,15 @@ function drawDoc(doc: jsPDF, rechnung: Rechnung, customer: Customer | undefined)
   const payLines: string[] = rechnung.zahlungsbedingung?.trim()
     ? doc.splitTextToSize(rechnung.zahlungsbedingung.trim(), TR - col2)
     : [`${rechnung.zahlungsFrist?.trim() || STANDARD_FRIST} Tage netto`];
-  // The term runs from the entered Versendedatum, which then dates the Rechnung
-  // too. Without one: the day of the export as before, and no due date.
-  const versendet = istDatum(rechnung.versendetAm) ? rechnung.versendetAm : undefined;
+  // Entered Versendedatum or else the Erstelldatum, never the day of the export:
+  // it dates the Rechnung and starts the term.
+  const versendet = wirksamVersendetAm(rechnung);
   const faellig = berechneFaelligAm(rechnung);
   // Date, location and payment terms stay together.
   if (!fits(10 + 5 + 10 + payLines.length * 4.5 + (faellig ? 5 : 0) + 5)) newPage();
   y += 10;
-  rgb(100, 100, 100); tL(versendet ? 'Versendedatum' : 'Datum', TL, y); bold(); rgb(0, 0, 0);
-  tL(versendet ? formatDateCH(versendet) : todayCH(), col2, y); norm(); y += 5;
+  rgb(100, 100, 100); tL('Versendedatum', TL, y); bold(); rgb(0, 0, 0);
+  tL(versendet ? formatDateCH(versendet) : '—', col2, y); norm(); y += 5;
   rgb(100, 100, 100); tL('Ort',   TL, y); bold(); rgb(0, 0, 0); tL(CO_LOC,   col2, y); norm();
 
   // ── PAYMENT ───────────────────────────────────────────────────────────────

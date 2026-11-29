@@ -3,15 +3,18 @@ import { istDatum } from '../../lib/zahlungsfrist';
 
 /** Date field that only reports complete dates. A date input is '' while a
     segment is missing, which must not clear the stored date: clearing counts
-    once the field is left empty, a half-typed date goes back to the stored one. */
-export default function DatumInput({ id, value, onCommit, className = 'cf-input' }: {
+    once the field is left empty, a half-typed date goes back to the stored one.
+    While nothing is stored the field shows `standard`, which is never stored by itself. */
+export default function DatumInput({ id, value, standard, onCommit, className = 'cf-input' }: {
   id: string;
   value?: string;
+  standard?: string;
   onCommit: (v: string | undefined) => void;
   className?: string;
 }) {
-  const [draft, setDraft] = useState(value ?? '');
-  useEffect(() => { setDraft(value ?? ''); }, [value]);
+  const angezeigt = value ?? standard ?? '';
+  const [draft, setDraft] = useState(angezeigt);
+  useEffect(() => { setDraft(angezeigt); }, [angezeigt]);
 
   return (
     <input
@@ -26,10 +29,11 @@ export default function DatumInput({ id, value, onCommit, className = 'cf-input'
         if (istDatum(el.value)) return;
         if (el.value === '' && !el.validity.badInput) {
           if (value) onCommit(undefined);
+          setDraft(standard ?? '');
           return;
         }
-        el.value = value ?? '';
-        setDraft(value ?? '');
+        el.value = angezeigt;
+        setDraft(angezeigt);
       }}
     />
   );

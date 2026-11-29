@@ -23,7 +23,20 @@ export function heuteIso(d = new Date()): string {
   return alsIso(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()));
 }
 
-type FristFelder = Pick<Rechnung, 'versendetAm' | 'zahlungsFrist' | 'zahlungsbedingung'>;
+type FristFelder = Pick<Rechnung, 'versendetAm' | 'createdAt' | 'zahlungsFrist' | 'zahlungsbedingung'>;
+
+/** Erstelldatum as a calendar day (yyyy-mm-dd), the same day "Erstellt" shows. */
+export function erstelltAm(r: Pick<Rechnung, 'createdAt'>): string | undefined {
+  if (istDatum(r.createdAt)) return r.createdAt;
+  const d = new Date(r.createdAt);
+  return Number.isNaN(d.getTime()) ? undefined : heuteIso(d);
+}
+
+/** The date a Rechnung counts as sent: the entered Versendedatum, otherwise the
+    Erstelldatum. Never stored, so clearing the Versendedatum goes back to it. */
+export function wirksamVersendetAm(r: Pick<Rechnung, 'versendetAm' | 'createdAt'>): string | undefined {
+  return istDatum(r.versendetAm) ? r.versendetAm : erstelltAm(r);
+}
 
 /** Payment term in days; null when there is none (Vorkasse: "0"). Free-text
     payment terms replace the standard term, not one entered explicitly. */
@@ -33,12 +46,12 @@ export function fristTage(r: FristFelder): number | null {
   return n > 0 ? n : null;
 }
 
-/** Versendedatum + Zahlungsfrist. Undefined without an entered Versendedatum:
-    neither the creation date nor today ever stands in for it. */
+/** Versendedatum (Erstelldatum while none is entered) + Zahlungsfrist. */
 export function berechneFaelligAm(r: FristFelder): string | undefined {
   const tage = fristTage(r);
-  if (!istDatum(r.versendetAm) || tage == null) return undefined;
-  const t = alsUtc(r.versendetAm) + tage * TAG_MS;
+  const ab = wirksamVersendetAm(r);
+  if (!ab || tage == null) return undefined;
+  const t = alsUtc(ab) + tage * TAG_MS;
   return t < Date.UTC(10000, 0, 1) ? alsIso(t) : undefined;
 }
 
